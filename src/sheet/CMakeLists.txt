@@ -8,3 +8,4 @@ target_include_directories(Share PUBLIC
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/MauiKitShare>")
 target_link_libraries(Share PUBLIC Qt6::Qml PRIVATE MauiKit::ShareCore Qt6::Gui Qt6::Quick Qt6::QuickControls2)
 install(FILES share.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MauiKitShare)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../translations/Translations.cmake" OPTIONAL)

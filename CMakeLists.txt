@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(MauiKitShare LANGUAGES CXX)
+project(MauiKitShare VERSION 4.0.5 LANGUAGES CXX)
+
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Install path prefix" FORCE)
+endif()
+
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME Share)
 
 include(GNUInstallDirs)
 include(CTest)
@@ -21,7 +27,11 @@ function(share_module target uri)
         OUTPUT_DIRECTORY "${QT_QML_OUTPUT_DIRECTORY}/${module_path}"
         ${ARGN})
     add_library(MauiKit::${target} ALIAS ${target})
-    set_target_properties(${target} PROPERTIES OUTPUT_NAME MauiKit${target} CXX_EXTENSIONS OFF)
+    set_target_properties(${target} PROPERTIES
+        OUTPUT_NAME MauiKit${target}${PROJECT_VERSION_MAJOR}
+        VERSION ${PROJECT_VERSION}
+        SOVERSION ${PROJECT_VERSION_MAJOR}
+        CXX_EXTENSIONS OFF)
     target_compile_features(${target} PUBLIC cxx_std_20)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NOT CMAKE_CROSSCOMPILING)
@@ -45,7 +55,6 @@ endif()
 if(BUILD_SHARE_UI)
     find_package(Qt6 REQUIRED COMPONENTS Gui Quick QuickControls2)
     add_subdirectory(src/sheet)
-    include("${CMAKE_CURRENT_SOURCE_DIR}/translations/Translations.cmake" OPTIONAL)
 endif()
 
 set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/MauiKitShare")
