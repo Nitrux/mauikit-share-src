@@ -1,0 +1,28 @@
+#pragma once
+
+#include <session/transferstatemachine.h>
+
+namespace MauiKit::Share {
+// Drive step() from the Qt event loop until ready or terminal.
+class LanSession final
+{
+public:
+    enum class State { Idle, CheckingRoom, Listening, Discovering, Connecting, Handshake,
+                       Ready, Taken, Collision, Failed, Cancelled };
+    explicit LanSession(quint16 discoveryPort = 40822);
+    ~LanSession();
+    bool listen(const QString &code = {}, quint16 lanPort = 0);
+    bool join(const QString &code, const QString &manualEndpoint = {});
+    void step();
+    void cancel();
+    State state() const;
+    QString code() const;
+    quint16 port() const;
+    QStringList localEndpoints() const;
+    std::unique_ptr<TransferStateMachine> takeTransfer();
+
+private:
+    struct Private;
+    std::unique_ptr<Private> d;
+};
+}

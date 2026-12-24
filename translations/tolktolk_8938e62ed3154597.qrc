@@ -1,0 +1,11 @@
+<RCC>
+  <qresource prefix="/tolktolk/8938e62ed3154597">
+    <file alias="messages_de.qm">qt/messages_de.qm</file>
+    <file alias="messages_en.qm">qt/messages_en.qm</file>
+    <file alias="messages_es.qm">qt/messages_es.qm</file>
+    <file alias="messages_fr.qm">qt/messages_fr.qm</file>
+    <file alias="messages_it.qm">qt/messages_it.qm</file>
+    <file alias="messages_pt_BR.qm">qt/messages_pt_BR.qm</file>
+    <file alias="messages_zh_CN.qm">qt/messages_zh_CN.qm</file>
+  </qresource>
+</RCC>

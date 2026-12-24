@@ -1,0 +1,232 @@
+#include <storagesession.h>
+#include <filesystem_p.h>
+#include <QStandardPaths>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <QUdpSocket>
+#include <QtEndian>
+#include <sodium.h>
+
+using namespace MauiKit::Share;
+using namespace Qt::StringLiterals;
+
+namespace {
+bool connected(const StorageSession &session)
+{
+    const auto devices = session.devices();
+    return devices.size() == 1 && devices.first().toMap().value(u"connected"_s).toBool();
+}
+
+QVariantMap reply(QSignalSpy &spy, int request)
+{
+    if (!request || (spy.isEmpty() && !spy.wait(3000)))
+        return {};
+    const auto args = spy.takeFirst();
+    if (args.first().toInt() != request)
+        return {};
+    return args.last().toMap();
+}
+}
+
+class StorageTest : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir config;
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(config.isValid());
+        qputenv("XDG_CONFIG_HOME", QFile::encodeName(config.path()));
+    }
+
+    void qml()
+    {
+        QCoreApplication::setApplicationName(u"qml"_s);
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import org.mauikit.share.storage\nStorageSession {}", QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> session(component.create());
+        QVERIFY(session);
+        QVERIFY(!session->property("enabled").toBool());
+        QCOMPARE(session->property("deviceId").toString().size(), 64);
+    }
+
+    void persistence()
+    {
+        QCoreApplication::setApplicationName(u"persistent"_s);
+        QString id;
+        {
+            StorageSession session;
+            id = session.deviceId();
+            QCOMPARE(id.size(), 64);
+            QVERIFY(!session.authorize(id, u"self"_s));
+            QVERIFY(!session.authorize(QString(64, u'0'), u"bad"_s));
+            QVERIFY(session.authorize(u"09"_s + QString(62, u'0'), u"peer"_s));
+        }
+        StorageSession restored;
+        QVERIFY(restored.deviceId() == id);
+        QCOMPARE(restored.devices().size(), 1);
+        QVERIFY(!restored.enabled());
+        QVERIFY(restored.revoke(restored.devices().first().toMap().value(u"id"_s).toString()));
+        QVERIFY(restored.devices().isEmpty());
+    }
+
+    void privateFiles()
+    {
+        QCoreApplication::setApplicationName(u"private-files"_s);
+        const auto dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+            + u"/mauikit-share-storage/"_s;
+        const auto identity = dir + u"identity"_s;
+        QString original;
+        {
+            StorageSession session;
+            original = session.deviceId();
+            QVERIFY(!original.isEmpty());
+            QVERIFY(session.authorize(u"09"_s + QString(62, u'0'), u"peer"_s));
+        }
+        for (const auto &path : {identity, dir + u"devices.cbor"_s}) {
+            const auto permissions = QFile::permissions(path);
+            QVERIFY(permissions.testFlag(QFile::ReadOwner));
+            QVERIFY(!(permissions & (QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther)));
+        }
+        QVERIFY(QFile::setPermissions(identity, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup));
+        {
+            StorageSession blocked;
+            QVERIFY(blocked.deviceId().isEmpty());
+            QVERIFY(!blocked.start(0, 0));
+        }
+        QVERIFY(QFile::setPermissions(identity, QFile::ReadOwner | QFile::WriteOwner));
+        StorageSession restored;
+        QVERIFY(restored.deviceId() == original);
+    }
+
+    void requestTypes()
+    {
+        Storage::Filesystem files;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QVariantMap folders{{u"docs"_s, Storage::grant(root.path(), true)}};
+        QVariantMap request{{u"op"_s, u"write"_s}, {u"alias"_s, u"docs"_s}, {u"path"_s, u"item"_s},
+                            {u"data"_s, QByteArray("example")}, {u"offset"_s, 0}, {u"final"_s, true}};
+        for (const auto &field : {u"offset"_s, u"final"_s, u"path"_s}) {
+            auto invalid = request;
+            invalid.insert(field, QByteArray("0"));
+            QCOMPARE(files.execute(folders, invalid).value(u"error"_s).toString(), u"invalid_request"_s);
+        }
+        QVERIFY(!QFileInfo::exists(root.filePath(u"item"_s)));
+    }
+
+    void discovery()
+    {
+        QCoreApplication::setApplicationName(u"discovery"_s);
+        StorageSession local;
+        unsigned char pub[crypto_box_PUBLICKEYBYTES], secret[crypto_box_SECRETKEYBYTES];
+        QVERIFY(sodium_init() >= 0);
+        QCOMPARE(crypto_box_keypair(pub, secret), 0);
+        const QByteArray sender(reinterpret_cast<const char *>(pub), sizeof pub);
+        const auto key = QByteArray::fromHex(local.deviceId().toLatin1());
+        QCOMPARE(key.size(), crypto_box_PUBLICKEYBYTES);
+        QVERIFY(local.authorize(QString::fromLatin1(sender.toHex()), u"peer"_s));
+        QUdpSocket socket;
+        QVERIFY(socket.bind(QHostAddress(QHostAddress::LocalHost), 0));
+        const auto port = socket.localPort();
+        socket.close();
+        QVERIFY(local.start(0, port));
+        const auto announce = [&](const QByteArray &identity, bool corrupt) {
+            QByteArray body("MSS1D", 5);
+            body.resize(15);
+            qToBigEndian<qint64>(QDateTime::currentSecsSinceEpoch(), body.data() + 5);
+            qToBigEndian<quint16>(12345, body.data() + 13);
+            body.append(identity);
+            QByteArray packet(crypto_box_NONCEBYTES + crypto_box_MACBYTES + body.size(), Qt::Uninitialized);
+            auto *bytes = reinterpret_cast<unsigned char *>(packet.data());
+            randombytes_buf(bytes, crypto_box_NONCEBYTES);
+            QCOMPARE(crypto_box_easy(bytes + crypto_box_NONCEBYTES,
+                         reinterpret_cast<const unsigned char *>(body.constData()), body.size(), bytes,
+                         reinterpret_cast<const unsigned char *>(key.constData()), secret), 0);
+            if (corrupt)
+                bytes[crypto_box_NONCEBYTES] ^= 1;
+            QCOMPARE(socket.writeDatagram(packet, QHostAddress::LocalHost, port), packet.size());
+        };
+        announce(key, false);
+        announce(sender, true);
+        QTest::qWait(50);
+        QVERIFY(!local.devices().first().toMap().value(u"discovered"_s).toBool());
+        announce(sender, false);
+        sodium_memzero(secret, sizeof secret);
+        QTRY_VERIFY(local.devices().first().toMap().value(u"discovered"_s).toBool());
+        QVERIFY(!connected(local));
+    }
+
+    void access()
+    {
+        QTemporaryDir root, outside;
+        QVERIFY(root.isValid() && outside.isValid());
+        QCoreApplication::setApplicationName(u"alice"_s);
+        StorageSession a;
+        QCoreApplication::setApplicationName(u"bob"_s);
+        StorageSession b;
+        const auto aid = a.deviceId(), bid = b.deviceId();
+        const auto alias = u"Documents"_s;
+        const auto folder = QUrl::fromLocalFile(root.path());
+        QVERIFY(a.authorize(bid, u"Bob"_s));
+        QVERIFY(b.authorize(aid, u"Alice"_s));
+        QVERIFY(a.shareFolder(bid, alias, folder));
+        QVERIFY(!a.shareFolder(bid, u"../x"_s, folder));
+        QVERIFY(!a.shareFolder(bid, u"config"_s, QUrl::fromLocalFile(config.path())));
+        QVERIFY(b.shareFolder(aid, alias, folder, true));
+        QVERIFY(QFile::link(outside.path(), root.filePath(u"escape"_s)));
+        QVERIFY(a.start(0, 0));
+        QVERIFY(b.start(0, 0));
+        QVERIFY(a.connectDevice(bid, u"127.0.0.1"_s, b.port()));
+        QTRY_VERIFY(connected(a) && connected(b));
+        QSignalSpy fromB(&a, &StorageSession::requestFinished);
+        QSignalSpy fromA(&b, &StorageSession::requestFinished);
+        QCOMPARE(reply(fromA, b.list(aid)).value(u"items"_s).toList().size(), 1);
+        QCOMPARE(reply(fromA, b.makeDirectory(aid, alias, u"dir"_s)).value(u"error"_s).toString(), u"read_only"_s);
+        QVERIFY(reply(fromB, a.makeDirectory(bid, alias, u"dir"_s)).value(u"ok"_s).toBool());
+        QVERIFY(reply(fromB, a.makeDirectory(bid, alias, u"escape/sub"_s)).contains(u"error"_s));
+        QVERIFY(reply(fromB, a.makeDirectory(bid, alias, u"../sub"_s)).contains(u"error"_s));
+        QVERIFY(!QFileInfo::exists(outside.filePath(u"sub"_s)));
+        const auto path = u"dir/item"_s;
+        const QByteArray data(256 * 1024, 'x');
+        QVERIFY(reply(fromB, a.write(bid, alias, path, data, 0, false)).value(u"ok"_s).toBool());
+        QVERIFY(!QFileInfo::exists(root.filePath(path)));
+        QVERIFY(reply(fromB, a.write(bid, alias, path, "z", 1)).contains(u"error"_s));
+        QVERIFY(reply(fromB, a.write(bid, alias, path, "z", data.size())).value(u"ok"_s).toBool());
+        QVERIFY(reply(fromB, a.write(bid, alias, path, "overwrite")).contains(u"error"_s));
+        const auto first = reply(fromA, b.read(aid, alias, path));
+        QVERIFY(first.value(u"data"_s).toByteArray() == data);
+        QVERIFY(!first.value(u"eof"_s).toBool());
+        const auto last = reply(fromA, b.read(aid, alias, path, data.size()));
+        QCOMPARE(last.value(u"data"_s).toByteArray(), QByteArray("z"));
+        QVERIFY(last.value(u"eof"_s).toBool());
+        QCOMPARE(reply(fromA, b.list(aid, alias, u"dir"_s)).value(u"items"_s).toList().size(), 1);
+        QVERIFY(reply(fromB, a.rename(bid, alias, path, u"new"_s)).value(u"ok"_s).toBool());
+        QVERIFY(reply(fromB, a.remove(bid, alias, u"new"_s)).value(u"ok"_s).toBool());
+        QVERIFY(reply(fromB, a.write(bid, alias, path, data, 0, false)).value(u"ok"_s).toBool());
+        QVERIFY(b.unshareFolder(aid, alias));
+        QTRY_VERIFY(!connected(a));
+        QVERIFY(!QFileInfo::exists(root.filePath(path)));
+        QVERIFY(a.connectDevice(bid, u"127.0.0.1"_s, b.port()));
+        QTRY_VERIFY(connected(a) && connected(b));
+        QVERIFY(reply(fromB, a.list(bid, alias)).contains(u"error"_s));
+        QVERIFY(a.revoke(bid));
+        QTRY_VERIFY(!connected(b));
+        QVERIFY(!a.connectDevice(bid, u"127.0.0.1"_s, b.port()));
+        QSignalSpy failed(&b, &StorageSession::connectionFailed);
+        QVERIFY(b.connectDevice(aid, u"127.0.0.1"_s, a.port()));
+        QTRY_VERIFY(!failed.isEmpty());
+        QVERIFY(!connected(b));
+        b.stop();
+        QVERIFY(!b.enabled());
+    }
+};
+
+QTEST_GUILESS_MAIN(StorageTest)
+#include "storagetest.moc"

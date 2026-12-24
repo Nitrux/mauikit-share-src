@@ -1,0 +1,126 @@
+#pragma once
+
+#include <QObject>
+#include <QThread>
+#include <QUrl>
+#include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+namespace MauiKit::Share {
+class SessionWorker;
+
+class DirectSession : public QObject
+{
+    Q_OBJECT
+    QML_ANONYMOUS
+    Q_PROPERTY(QUrl relayUrl MEMBER relayUrl NOTIFY relayUrlChanged)
+    Q_PROPERTY(bool localOnly MEMBER localOnly NOTIFY localOnlyChanged)
+    Q_PROPERTY(int lanPort MEMBER lanPort NOTIFY lanPortChanged)
+    Q_PROPERTY(QString state READ state NOTIFY stateChanged)
+    Q_PROPERTY(qint64 totalBytes READ totalBytes NOTIFY countersChanged)
+    Q_PROPERTY(bool isLocalMode READ isLocalMode NOTIFY localModeChanged)
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+
+public:
+    ~DirectSession() override;
+    QString state() const { return status; }
+    qint64 totalBytes() const { return total; }
+    bool isLocalMode() const { return local; }
+    QString error() const { return failure; }
+    Q_INVOKABLE void cancel();
+
+Q_SIGNALS:
+    void relayUrlChanged();
+    void localOnlyChanged();
+    void lanPortChanged();
+    void stateChanged();
+    void countersChanged();
+    void localModeChanged();
+    void errorChanged();
+    void failed(QString reason);
+
+protected:
+    explicit DirectSession(QObject *parent);
+    SessionWorker *begin(bool manual);
+    void launch();
+    void setState(const QString &value);
+    void fail(const QString &reason);
+    SessionWorker *worker = nullptr;
+    qint64 bytes = 0, total = 0;
+
+private:
+    QUrl relayUrl;
+    bool localOnly = false, local = false;
+    int lanPort = 0;
+    QString status = QStringLiteral("idle"), failure;
+    QThread *threadHandle = nullptr;
+};
+
+class SendSession : public DirectSession
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QList<QUrl> files MEMBER files NOTIFY filesChanged)
+    Q_PROPERTY(QString targetApp MEMBER targetApp NOTIFY targetAppChanged)
+    Q_PROPERTY(QString code READ code NOTIFY codeChanged)
+    Q_PROPERTY(QStringList localEndpoints READ localEndpoints NOTIFY localEndpointsChanged)
+    Q_PROPERTY(qint64 bytesSent READ bytesSent NOTIFY countersChanged)
+
+public:
+    explicit SendSession(QObject *parent = nullptr);
+    QString code() const { return pairing; }
+    QStringList localEndpoints() const { return endpoints; }
+    qint64 bytesSent() const { return bytes; }
+    Q_INVOKABLE void start();
+
+Q_SIGNALS:
+    void filesChanged();
+    void targetAppChanged();
+    void codeChanged();
+    void localEndpointsChanged();
+    void codeReady(QString code);
+    void progress(qint64 sent, qint64 total);
+    void finished();
+
+private:
+    QList<QUrl> files;
+    QString targetApp, pairing;
+    QStringList endpoints;
+};
+
+class ReceiveSession : public DirectSession
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString code MEMBER code NOTIFY codeChanged)
+    Q_PROPERTY(QString manualPeerAddress MEMBER manualPeerAddress NOTIFY manualPeerAddressChanged)
+    Q_PROPERTY(QVariantMap manifest READ manifest NOTIFY manifestChanged)
+    Q_PROPERTY(QStringList receivedPaths READ receivedPaths NOTIFY receivedPathsChanged)
+    Q_PROPERTY(QString targetApp READ targetApp NOTIFY manifestChanged)
+    Q_PROPERTY(qint64 bytesReceived READ bytesReceived NOTIFY countersChanged)
+
+public:
+    explicit ReceiveSession(QObject *parent = nullptr);
+    QVariantMap manifest() const { return offer; }
+    QStringList receivedPaths() const { return paths; }
+    QString targetApp() const { return offer.value(QStringLiteral("target_app")).toString(); }
+    qint64 bytesReceived() const { return bytes; }
+    Q_INVOKABLE void start();
+    Q_INVOKABLE void accept(QUrl destUrl);
+    Q_INVOKABLE void reject(QString reason = {});
+
+Q_SIGNALS:
+    void codeChanged();
+    void manualPeerAddressChanged();
+    void manifestChanged();
+    void receivedPathsChanged();
+    void offerReceived(QVariantMap manifest);
+    void progress(qint64 received, qint64 total);
+    void finished(QStringList paths, QString targetApp);
+
+private:
+    QString code, manualPeerAddress;
+    QVariantMap offer;
+    QStringList paths;
+};
+}
