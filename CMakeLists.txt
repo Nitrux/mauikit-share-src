@@ -57,9 +57,17 @@ if(BUILD_SHARE_UI)
     add_subdirectory(src/sheet)
 endif()
 
-set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/MauiKitShare")
+include(CMakePackageConfigHelpers)
+set(package_name "MauiKitShare${PROJECT_VERSION_MAJOR}")
+set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/${package_name}")
+set(version_file "${CMAKE_CURRENT_BINARY_DIR}/${package_name}ConfigVersion.cmake")
+write_basic_package_version_file("${version_file}"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY SameMajorVersion)
 install(EXPORT MauiKitShareTargets NAMESPACE MauiKit:: DESTINATION ${package_dir})
-install(FILES cmake/MauiKitShareConfig.cmake DESTINATION ${package_dir})
+install(FILES cmake/MauiKitShareConfig.cmake DESTINATION ${package_dir}
+    RENAME "${package_name}Config.cmake")
+install(FILES "${version_file}" DESTINATION ${package_dir})
 add_custom_target(uninstall COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/uninstall.cmake")
 
 if(BUILD_TESTING)
