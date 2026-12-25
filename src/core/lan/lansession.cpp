@@ -1,5 +1,6 @@
 #include "lansession.h"
 #include "beacon.h"
+#include "invitation_p.h"
 #include <protocol/protocol.h>
 #include <transport/tcptransport.h>
 #include <QElapsedTimer>
@@ -112,11 +113,14 @@ struct LanSession::Private {
     };
     Server server;
     std::unique_ptr<QTcpSocket> peer;
+    Endpoint datagrams;
+    bool reverse = false;
     std::unique_ptr<PakeSession> pake;
     std::unique_ptr<TransferStateMachine> transfer;
     QElapsedTimer timer;
     qint64 next = 0;
     int sweep = 0;
+    QStringList alternatives;
     bool waitingMac = false;
     bool authenticated = false;
 
@@ -138,6 +142,7 @@ struct LanSession::Private {
         while (server.hasPendingConnections())
             delete server.nextPendingConnection();
         peer.reset();
+        datagrams.reset();
         pake.reset();
         transfer.reset();
         clearCode();
@@ -173,6 +178,16 @@ struct LanSession::Private {
         peer = std::make_unique<QTcpSocket>();
         peer->setReadBufferSize(4096);
         peer->connectToHost(address, port);
+    }
+
+    void nextCandidate()
+    {
+        QHostAddress address;
+        quint16 port = 0;
+        if (alternatives.isEmpty() || !parseEndpoint(alternatives.takeFirst(), address, port))
+            stop(State::Failed);
+        else
+            dial(address, port);
     }
 
     void poll(Multicast &group)
@@ -216,7 +231,7 @@ struct LanSession::Private {
         if (payload.size() != 32)
             return false;
         const auto bytes = frame(Stream::Handshake, QByteArray(1, phaseByte) + payload);
-        return peer->write(bytes) == bytes.size();
+        return datagrams ? datagrams->writeFrame(bytes) : peer->write(bytes) == bytes.size();
     }
 
     void begin()
@@ -228,7 +243,8 @@ struct LanSession::Private {
             delete server.nextPendingConnection();
         phase = State::Handshake;
         timer.restart();
-        peer->setReadBufferSize(4096);
+        if (peer)
+            peer->setReadBufferSize(4096);
         pake = std::make_unique<PakeSession>(role, Mode::Lan, pairing);
         if (!sendPhase(0x10, pake->publicElement()))
             stop(State::Failed);
@@ -236,29 +252,40 @@ struct LanSession::Private {
 
     void handshake()
     {
-        if (timer.elapsed() >= 5000 || peer->state() != QAbstractSocket::ConnectedState) {
+        if (timer.elapsed() >= (datagrams ? 15000 : 5000)
+            || (datagrams ? datagrams->disconnected() : peer->state() != QAbstractSocket::ConnectedState)) {
             stop(State::Failed);
             return;
         }
         if (authenticated) {
-            if (peer->bytesToWrite())
+            if (datagrams ? !datagrams->writable() : peer->bytesToWrite() != 0)
                 return;
-            transfer = std::make_unique<TransferStateMachine>(role, tcpTransport(std::move(peer)), pake->takeChannel());
+            auto transport = datagrams ? std::move(datagrams) : tcpTransport(std::move(peer));
+            transfer = std::make_unique<TransferStateMachine>(role, std::move(transport), pake->takeChannel());
             pake.reset();
             clearCode();
             phase = State::Ready;
             return;
         }
-        if (peer->bytesAvailable() < 4)
-            return;
-        const auto header = peer->peek(4);
-        if (header.size() != 4 || qFromBigEndian<quint32>(header.constData()) != 33) {
-            stop(State::Failed);
-            return;
+        QByteArray wire;
+        if (datagrams) {
+            if (!datagrams->writable())
+                return;
+            wire = datagrams->readFrame();
+            if (wire.isEmpty())
+                return;
+            if (wire.size() != 37)
+                return stop(State::Failed);
+        } else {
+            if (peer->bytesAvailable() < 4)
+                return;
+            const auto header = peer->peek(4);
+            if (header.size() != 4 || qFromBigEndian<quint32>(header.constData()) != 33)
+                return stop(State::Failed);
+            if (peer->bytesAvailable() < 37)
+                return;
+            wire = peer->read(37);
         }
-        if (peer->bytesAvailable() < 37)
-            return;
-        auto wire = peer->read(37);
         const auto packet = takeFrame(Stream::Handshake, wire);
         if (packet.status != Status::Complete || packet.body.front() != (waitingMac ? 0x11 : 0x10)) {
             stop(State::Failed);
@@ -327,17 +354,26 @@ bool LanSession::listen(const QString &code, quint16 lanPort)
 
 bool LanSession::join(const QString &code, const QString &manualEndpoint)
 {
-    if (d->phase != State::Idle || !d->setup(code))
+    if (d->phase != State::Idle)
         return false;
-    d->role = Role::Receiver;
-    if (!manualEndpoint.isEmpty()) {
-        QHostAddress address;
-        quint16 port = 0;
-        if (!parseEndpoint(manualEndpoint, address, port)) {
+    QString pairing = code;
+    if (code.startsWith(u"fling://")) {
+        const auto invite = Invitation::parse(code);
+        if (!invite || !manualEndpoint.isEmpty()) {
             d->stop(State::Failed);
             return false;
         }
-        d->dial(address, port);
+        pairing = invite->code;
+        d->alternatives = invite->endpoints;
+    } else if (!manualEndpoint.isEmpty()) {
+        d->alternatives.append(manualEndpoint);
+    }
+    if (!d->setup(pairing))
+        return false;
+    d->role = Role::Receiver;
+    if (!d->alternatives.isEmpty()) {
+        d->nextCandidate();
+        return d->phase == State::Connecting;
     } else {
         d->ipv4.open(d->discoveryPort);
         d->ipv6.open(d->discoveryPort);
@@ -345,6 +381,44 @@ bool LanSession::join(const QString &code, const QString &manualEndpoint)
         step();
     }
     return true;
+}
+
+bool LanSession::listenReturn(const QString &code, quint16 port)
+{
+    if (d->phase != State::Idle || !d->setup(code))
+        return false;
+    d->role = Role::Receiver;
+    d->reverse = true;
+    d->server.setMaxPendingConnections(2);
+    if (!d->server.listen(QHostAddress::Any, port)) {
+        d->stop(State::Failed);
+        return false;
+    }
+    d->phase = State::Listening;
+    return true;
+}
+
+bool LanSession::connectReturn(const QString &invitation)
+{
+    const auto prefix = u"fling-return://"_s;
+    if (d->phase != State::Listening || d->role != Role::Sender || !invitation.startsWith(prefix))
+        return false;
+    const auto parsed = Invitation::parse(u"fling://"_s + invitation.sliced(prefix.size()));
+    if (!parsed || parsed->code != d->pairing)
+        return false;
+    d->server.close();
+    d->alternatives = parsed->endpoints;
+    d->nextCandidate();
+    return d->phase == State::Connecting;
+}
+
+bool LanSession::useDatagrams(Endpoint endpoint)
+{
+    if (!endpoint || d->phase != State::Listening)
+        return false;
+    d->datagrams = std::move(endpoint);
+    d->begin();
+    return d->phase == State::Handshake;
 }
 
 void LanSession::step()
@@ -355,6 +429,8 @@ void LanSession::step()
         d->begin();
         return;
     }
+    if (d->reverse && d->phase == State::Listening)
+        return;
     if (d->phase == State::CheckingRoom || d->phase == State::Discovering || d->phase == State::Listening) {
         d->poll(d->ipv4);
         d->poll(d->ipv6);
@@ -389,7 +465,7 @@ void LanSession::step()
     }
     case State::Connecting:
         if (d->timer.elapsed() >= 5000 || d->peer->state() == QAbstractSocket::UnconnectedState)
-            d->stop(State::Failed);
+            d->nextCandidate();
         else if (d->peer->state() == QAbstractSocket::ConnectedState)
             d->begin();
         break;

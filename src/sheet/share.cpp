@@ -5,10 +5,14 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
+#include <QMimeDatabase>
+#include <QFileInfo>
+#include <QTimer>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QUrlQuery>
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace MauiKit::Share {
@@ -36,7 +40,7 @@ class DirectSendProvider final : public ShareProvider
 {
 public:
     explicit DirectSendProvider(ShareRegistry *registry)
-        : ShareProvider(u"direct-send"_s, QCoreApplication::translate("MauiKit::Share::ShareProvider", "Direct Send"), u"network-connect"_s, 100, registry) {}
+        : ShareProvider(u"direct-send"_s, QCoreApplication::translate("MauiKit::Share::ShareProvider", "Share with Fling"), u"network-connect"_s, 100, registry) {}
     bool supports(const ShareRequest &request) const override { return localFiles(request); }
     void execute(const ShareRequest &request) override
     {
@@ -71,6 +75,28 @@ public:
         QGuiApplication::clipboard()->setText(request.text);
         Q_EMIT completed();
     }
+};
+
+class TelegramProvider final : public ShareProvider
+{
+public:
+    TelegramProvider(const QString &program, QObject *parent)
+        : ShareProvider(u"telegram-desktop"_s, u"Telegram Desktop"_s, u"telegram"_s, 70, parent)
+        , executable(program) {}
+
+    bool supports(const ShareRequest &request) const override { return !telegramArguments(request).isEmpty(); }
+
+    void execute(const ShareRequest &request) override
+    {
+        const auto args = telegramArguments(request);
+        if (!args.isEmpty() && QProcess::startDetached(executable, args))
+            Q_EMIT completed();
+        else
+            Q_EMIT failed(QCoreApplication::translate("MauiKit::Share::ShareRegistry", "Could not start the selected application."));
+    }
+
+private:
+    const QString executable;
 };
 
 class EmailProvider final : public ShareProvider
@@ -150,9 +176,13 @@ ShareRegistry::ShareRegistry(QObject *parent) : QObject(parent)
     registerProvider(new DirectSendProvider(this));
     registerProvider(new CopyPathProvider(this));
     registerProvider(new CopyTextProvider(this));
+    const auto telegram = QStandardPaths::findExecutable(u"telegram-desktop"_s);
+    if (!telegram.isEmpty())
+        registerProvider(new TelegramProvider(telegram, this));
     registerProvider(new EmailProvider(this));
     registerProvider(new OpenWithProvider(this));
 #endif
+    connect(this, &ShareRegistry::providersChanged, this, &ShareRegistry::destinationsChanged);
 }
 
 bool ShareRegistry::registerProvider(ShareProvider *provider)
@@ -185,9 +215,100 @@ QList<ShareProvider *> ShareRegistry::providers() const
     return result;
 }
 
+QVariantMap ShareRegistry::preview() const
+{
+    QVariantMap result{{u"count"_s, current.files.size()}, {u"icon"_s, u"text-plain"_s}};
+    if (current.files.isEmpty()) {
+        result.insert(u"name"_s, current.title.isEmpty() ? current.text : current.title);
+        if (!current.title.isEmpty())
+            result.insert(u"type"_s, current.text);
+        return result;
+    }
+    const auto first = current.files.first();
+    result.insert(u"name"_s, first.fileName().isEmpty() ? first.toDisplayString(QUrl::RemoveUserInfo) : first.fileName());
+    if (!localFiles(current)) {
+        result.insert(u"icon"_s, u"internet-web-browser"_s);
+        return result;
+    }
+    const QFileInfo file(first.toLocalFile());
+    const auto mime = QMimeDatabase().mimeTypeForFile(file, QMimeDatabase::MatchExtension);
+    result.insert(u"icon"_s, file.isDir() ? u"folder"_s : mime.iconName());
+    if (current.files.size() == 1 && file.isFile() && file.isReadable() && !file.isSymLink())
+        result.insert(u"uploadUrl"_s, first);
+    if (file.isFile() && mime.name().startsWith(u"image/"))
+        result.insert(u"thumbnail"_s, first.toString(QUrl::FullyEncoded));
+    if (current.files.size() == 1)
+        result.insert(u"type"_s, mime.comment());
+    qint64 size = 0;
+    for (const auto &url : current.files) {
+        const QFileInfo info(url.toLocalFile());
+        if (!info.isFile() || info.size() > std::numeric_limits<qint64>::max() - size)
+            return result;
+        size += info.size();
+    }
+    result.insert(u"size"_s, size);
+    return result;
+}
+
+void ShareRegistry::refreshMailApplication()
+{
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    if (queryingMail)
+        return;
+    if (!mail.isEmpty()) {
+        mail.clear();
+        Q_EMIT destinationsChanged();
+    }
+    const auto query = QStandardPaths::findExecutable(u"xdg-mime"_s);
+    if (query.isEmpty())
+        return;
+    queryingMail = true;
+    Q_EMIT queryingMailChanged();
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::errorOccurred, process, [this, process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            queryingMail = false;
+            Q_EMIT queryingMailChanged();
+            process->deleteLater();
+        }
+    });
+    connect(process, &QProcess::finished, process, [this, process](int code, QProcess::ExitStatus status) {
+        queryingMail = false;
+        process->deleteLater();
+        const auto id = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
+        mail = code == 0 && status == QProcess::NormalExit ? mailApplication(id) : QVariantMap{};
+        Q_EMIT destinationsChanged();
+        Q_EMIT queryingMailChanged();
+    });
+    process->start(query, {u"query"_s, u"default"_s, u"x-scheme-handler/mailto"_s});
+    QTimer::singleShot(3000, process, &QProcess::kill);
+#endif
+}
+
+QVariantList ShareRegistry::destinations() const
+{
+    QVariantList result;
+    for (const auto *provider : providers()) {
+        const auto id = provider->id();
+        if (id == u"open-with" || id == u"copy-path" || id == u"copy-text" || id == u"direct-send")
+            continue;
+        if (id == u"email") {
+            const bool links = std::all_of(current.files.cbegin(), current.files.cend(), [](const QUrl &url) {
+                return url.scheme() == u"https" || url.scheme() == u"http";
+            });
+            if (!mail.isEmpty() && (links || (canAttach(current) && !QStandardPaths::findExecutable(u"xdg-email"_s).isEmpty())))
+                result.append(mail);
+            continue;
+        }
+        result.append(QVariantMap{{u"id"_s, id}, {u"title"_s, provider->title()}, {u"iconName"_s, provider->iconName()}});
+    }
+    return result;
+}
+
 void ShareRegistry::setRequest(const ShareRequest &request)
 {
     current = request;
+    Q_EMIT requestChanged();
     choices.clear();
     commands.clear();
     Q_EMIT applicationsChanged();

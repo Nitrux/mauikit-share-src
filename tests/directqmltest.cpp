@@ -3,6 +3,7 @@
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QtTest>
 #include <memory>
 
@@ -11,6 +12,30 @@ class DirectQmlTest : public QObject
     Q_OBJECT
 
 private slots:
+    void pairingExpires()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQml\n"
+                          "import org.mauikit.share.direct\n"
+                          "SendSession { localOnly: true; pairingTimeout: 2 }", QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> sender(component.create());
+        QVERIFY(sender);
+        QTemporaryFile file;
+        QVERIFY(file.open());
+        const QList<QUrl> files{QUrl::fromLocalFile(file.fileName())};
+        QVERIFY(sender->setProperty("files", QVariant::fromValue(files)));
+        QVERIFY(QMetaObject::invokeMethod(sender.get(), "start"));
+        QTRY_COMPARE(sender->property("state").toString(), QStringLiteral("waiting"));
+        QVERIFY(!sender->property("code").toString().isEmpty());
+        QTRY_COMPARE(sender->property("secondsRemaining").toInt(), 1);
+        QTRY_COMPARE(sender->property("state").toString(), QStringLiteral("expired"));
+        QCOMPARE(sender->property("secondsRemaining").toInt(), 0);
+        QVERIFY(sender->property("code").toString().isEmpty());
+        QVERIFY(sender->property("localEndpoints").toStringList().isEmpty());
+    }
+
     void importAndTransfer()
     {
         QQmlEngine engine;
@@ -20,6 +45,7 @@ private slots:
             import org.mauikit.share.direct
             SendSession {
                 localOnly: true
+                requireConfirmation: true
                 targetApp: "test-app"
                 function begin() { start() }
             }
@@ -62,6 +88,10 @@ private slots:
         QVERIFY(sender->property("isLocalMode").toBool());
         QVERIFY(receiver->setProperty("code", sender->property("code")));
         QVERIFY(QMetaObject::invokeMethod(receiver.get(), "start"));
+        QTRY_COMPARE(sender->property("state").toString(), QStringLiteral("confirm_send"));
+        QTRY_COMPARE(receiver->property("state").toString(), QStringLiteral("awaiting_offer"));
+        QCOMPARE(sender->property("bytesSent").toLongLong(), 0);
+        QVERIFY(QMetaObject::invokeMethod(sender.get(), "confirmSend"));
         const auto stopped = [](const QObject *session) {
             const auto state = session->property("state").toString();
             return state == u"failed" || state == u"cancelled" || state == u"rejected";

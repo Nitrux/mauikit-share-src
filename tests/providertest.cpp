@@ -1,5 +1,6 @@
 #include <linuxproviders_p.h>
 #include <QtTest>
+#include <QScopeGuard>
 
 using namespace MauiKit::Share;
 using namespace Qt::StringLiterals;
@@ -45,10 +46,49 @@ private slots:
         registry.shareFiles({first});
         QCOMPARE(ids(registry), QStringList({u"direct-send"_s, u"copy-path"_s, u"email"_s, u"open-with"_s}));
         registry.shareFiles({QUrl(u"https://example.org/file"_s)});
-        QCOMPARE(ids(registry), QStringList({u"copy-path"_s, u"email"_s}));
+        auto linkProviders = ids(registry);
+        linkProviders.removeAll(u"telegram-desktop"_s);
+        QCOMPARE(linkProviders, QStringList({u"copy-path"_s, u"email"_s}));
         QSignalSpy failed(&registry, &ShareRegistry::failed);
         registry.execute(u"direct-send"_s);
         QCOMPARE(failed.count(), 1);
+    }
+
+    void destinations()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile file(dir.filePath(u"a #file.png"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("test"), 4);
+        file.close();
+        const auto url = QUrl::fromLocalFile(file.fileName());
+        const auto folder = QUrl::fromLocalFile(dir.path());
+        ShareRegistry registry;
+        registry.shareFiles({url});
+        QCOMPARE(registry.preview().value(u"thumbnail"_s).toString(), url.toString(QUrl::FullyEncoded));
+        QCOMPARE(registry.preview().value(u"size"_s).toLongLong(), 4);
+        ShareRequest request;
+        request.files = {url, url};
+        registry.setRequest(request);
+        QCOMPARE(registry.preview().value(u"count"_s).toInt(), 2);
+        QCOMPARE(registry.preview().value(u"size"_s).toLongLong(), 8);
+        QCOMPARE(telegramArguments(request), QStringList({u"-sendpath"_s, file.fileName(), file.fileName()}));
+        request.files.append(folder);
+        registry.setRequest(request);
+        QVERIFY(!canAttach(request));
+        QVERIFY(telegramArguments(request).isEmpty());
+        QVERIFY(registry.destinations().isEmpty());
+        QVERIFY(!registry.preview().contains(u"size"_s));
+        request.files.clear();
+        request.text = u"https://example.org/?x=1&y=2"_s;
+        QCOMPARE(telegramArguments(request).last(), u"tg://msg_url?url=https%3A%2F%2Fexample.org%2F%3Fx%3D1%26y%3D2"_s);
+        registry.shareText(u"plain text"_s);
+        CustomProvider custom;
+        QVERIFY(registry.registerProvider(&custom));
+        QCOMPARE(registry.destinations().size(), 1);
+        QCOMPARE(registry.destinations().first().toMap().value(u"id"_s).toString(), custom.id());
+        QVERIFY(!registry.preview().contains(u"thumbnail"_s));
     }
 
     void direct()
@@ -78,6 +118,34 @@ private slots:
             QCOMPARE(custom.received, u"sample"_s);
         }
         QVERIFY(!ids(registry).contains(u"custom"_s));
+    }
+
+    void mailHandlers()
+    {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        const auto original = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([original] {
+            if (original.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", original);
+        });
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        QVERIFY(QDir(data.path()).mkdir(u"applications"_s));
+        const auto id = u"mauikit-test-mail.desktop"_s;
+        QFile file(data.filePath(u"applications/"_s + id));
+        const auto handler = [&](const QByteArray &categories) {
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return QVariantMap{};
+            file.write("[Desktop Entry]\nType=Application\nName=Example\nExec=true %u\n"
+                       "MimeType=x-scheme-handler/mailto;\nCategories=" + categories + "\n");
+            file.close();
+            return mailApplication(id);
+        };
+        QVERIFY(handler("Network;WebBrowser;").isEmpty());
+        QVERIFY(handler("Network;WebBrowser;Email;").isEmpty());
+        QCOMPARE(handler("Network;Email;").value(u"title"_s).toString(), u"Example"_s);
     }
 
     void email()

@@ -11,4 +11,7 @@ struct Application {
     QList<QStringList> commands;
 };
 QList<Application> matchingApps(const ShareRequest &request);
+QStringList telegramArguments(const ShareRequest &request);
+bool canAttach(const ShareRequest &request);
+QVariantMap mailApplication(const QString &desktopId);
 }

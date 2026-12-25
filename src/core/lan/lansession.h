@@ -13,6 +13,9 @@ public:
     ~LanSession();
     bool listen(const QString &code = {}, quint16 lanPort = 0);
     bool join(const QString &code, const QString &manualEndpoint = {});
+    bool listenReturn(const QString &code, quint16 port = 0);
+    bool connectReturn(const QString &invitation);
+    bool useDatagrams(Endpoint endpoint);
     void step();
     void cancel();
     State state() const;

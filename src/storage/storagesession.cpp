@@ -251,10 +251,10 @@ struct StorageSession::Private : QObject {
 
     ~Private() override { shutdown(); }
 
-    Connection *find(const QString &id) const
+    Connection *find(const QString &id, bool ready = true) const
     {
         for (auto *c : connections)
-            if (c->id == id && c->ready)
+            if (c->id == id && c->ready == ready)
                 return c;
         return nullptr;
     }
@@ -508,6 +508,7 @@ QVariantList StorageSession::devices() const
         auto item = it.value().toMap();
         item.insert(u"id"_s, it.key());
         item.insert(u"connected"_s, d->find(it.key()) != nullptr);
+        item.insert(u"connecting"_s, d->find(it.key(), false) != nullptr);
         item.insert(u"discovered"_s, d->discovered.contains(it.key()));
         result.append(item);
     }
@@ -602,6 +603,7 @@ bool StorageSession::connectDevice(const QString &id, const QString &address, in
     auto *socket = new QTcpSocket;
     d->attach(socket, id);
     socket->connectToHost(ip, quint16(port));
+    Q_EMIT devicesChanged();
     return true;
 }
 

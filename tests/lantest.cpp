@@ -1,7 +1,12 @@
 #include <lan/beacon.h>
+#include <lan/invitation_p.h>
+#include <lan/portmapping_p.h>
+#include <QNetworkDatagram>
+#include <QtEndian>
 #include <lan/lansession.h>
 #include <protocol/protocol.h>
 #include <transport/tcptransport.h>
+#include <transport/udp_p.h>
 #include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -47,6 +52,118 @@ class LanTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void gatewayProbe_data()
+    {
+        QTest::addColumn<QByteArray>("reply");
+        QTest::addColumn<bool>("available");
+        QTest::newRow("PCP") << QByteArray() << true;
+        QTest::newRow("NAT-PMP") << QByteArray::fromHex("008000000000000008080808") << true;
+        QTest::newRow("Network failure") << QByteArray::fromHex("008000030000000000000000") << false;
+        QTest::newRow("Private address") << QByteArray::fromHex("0080000000000000c0a80101") << false;
+    }
+
+    void gatewayProbe()
+    {
+        QFETCH(QByteArray, reply);
+        QFETCH(bool, available);
+        QUdpSocket router;
+        QVERIFY(router.bind(QHostAddress(QHostAddress::LocalHost), 0));
+        {
+            PortMapping probe;
+            probe.probe(router.localAddress(), router.localPort());
+            QTRY_VERIFY(router.hasPendingDatagrams());
+            auto packet = router.receiveDatagram();
+            QCOMPARE(packet.data().size(), 24);
+            QCOMPARE(packet.data().left(2), QByteArray::fromHex("0200"));
+            if (reply.isEmpty()) {
+                QByteArray success(24, 0);
+                success[0] = 2;
+                success[1] = char(128);
+                router.writeDatagram(packet.makeReply(success));
+            } else {
+                router.writeDatagram(packet.makeReply(QByteArray::fromHex("0080000100000000")));
+                QVERIFY(until([&] { probe.finished(); return router.hasPendingDatagrams(); }));
+                packet = router.receiveDatagram();
+                QCOMPARE(packet.data(), QByteArray(2, 0));
+                router.writeDatagram(packet.makeReply(reply));
+            }
+            QVERIFY(until([&] { return probe.finished(); }));
+            QCOMPARE(probe.available(), available);
+            QVERIFY(probe.endpoint().isEmpty());
+        }
+        QVERIFY(!router.hasPendingDatagrams());
+    }
+
+    void portMapping_data()
+    {
+        QTest::addColumn<bool>("natPmp");
+        QTest::newRow("PCP") << false;
+        QTest::newRow("NAT-PMP") << true;
+    }
+
+    void portMapping()
+    {
+        QFETCH(bool, natPmp);
+        QUdpSocket router;
+        QVERIFY(router.bind(QHostAddress(QHostAddress::LocalHost), 0));
+        {
+            PortMapping mapping;
+            mapping.start(42000, 300, router.localAddress(), router.localPort());
+            QTRY_VERIFY(router.hasPendingDatagrams());
+            auto packet = router.receiveDatagram();
+            auto response = packet.data();
+            QCOMPARE(response.size(), 60);
+            QCOMPARE(qFromBigEndian<quint16>(response.constData() + 40), 42000);
+            QCOMPARE(qFromBigEndian<quint32>(response.constData() + 4), 300u);
+            if (natPmp) {
+                router.writeDatagram(packet.makeReply(QByteArray::fromHex("0081000100000000")));
+                QVERIFY(until([&] { mapping.finished(); return router.hasPendingDatagrams(); }));
+                packet = router.receiveDatagram();
+                QCOMPARE(packet.data(), QByteArray(2, 0));
+                router.writeDatagram(packet.makeReply(QByteArray::fromHex("008000000000000008080808")));
+                QVERIFY(until([&] { mapping.finished(); return router.hasPendingDatagrams(); }));
+                packet = router.receiveDatagram();
+                QCOMPARE(packet.data().size(), 12);
+                response = QByteArray::fromHex("0082000000000000a410a4110000012c");
+            } else {
+                response[1] = char(129);
+                qToBigEndian<quint16>(42001, response.data() + 42);
+                response.replace(44, 16, QByteArray::fromHex("00000000000000000000ffff08080808"));
+            }
+            router.writeDatagram(packet.makeReply(response));
+            QVERIFY(until([&] { return mapping.finished(); }));
+            QCOMPARE(mapping.endpoint(), u"8.8.8.8:42001"_s);
+        }
+        QTRY_VERIFY(router.hasPendingDatagrams());
+        const auto release = router.receiveDatagram().data();
+        QCOMPARE(release.size(), natPmp ? 12 : 60);
+        QCOMPARE(qFromBigEndian<quint32>(release.constData() + (natPmp ? 8 : 4)), 0u);
+    }
+
+    void invitations()
+    {
+        const auto v4 = u"8.8.8.8:42310"_s;
+        const auto v6 = u"[2606:4700:4700::1111]:42310"_s;
+        const auto text = Invitation::create(code, {u"192.168.0.2:1234"_s, v4, v6, v4});
+        QCOMPARE(text, u"fling://"_s + v6 + u'/' + code + u"?alt="_s + v4);
+        const auto parsed = Invitation::parse(text);
+        QVERIFY(parsed);
+        QCOMPARE(parsed->code, code);
+        QCOMPARE(parsed->endpoints, QStringList({v6, v4}));
+        QVERIFY(!Invitation::parse(text + u",127.0.0.1:1234"_s));
+        QVERIFY(!Invitation::parse(u"fling://example.org:443/"_s + code));
+        QVERIFY(!Invitation::parse(u"fling://8.8.8.8:0/"_s + code));
+        QVERIFY(!Invitation::parse(u"fling://8.8.8.8:443/not-a-code"_s));
+        for (const auto &endpoint : {u"127.0.0.1:22"_s, u"10.0.0.1:80"_s, u"100.64.1.2:80"_s,
+                                     u"[::1]:80"_s, u"[fe80::1]:80"_s, u"[fd00::1]:80"_s}) {
+            QVERIFY(Invitation::create(code, {endpoint}).isEmpty());
+            LanSession invalid;
+            QVERIFY(!invalid.join(u"fling://"_s + endpoint + u'/' + code));
+        }
+        LanSession ambiguous;
+        QVERIFY(!ambiguous.join(text, u"127.0.0.1:1234"_s));
+    }
+
     void codec()
     {
         const auto tag = roomTag(1234);
@@ -117,6 +234,66 @@ private slots:
         }
     }
 
+    void udpRecovery()
+    {
+        QUdpSocket peer;
+        QVERIFY(peer.bind(QHostAddress(QHostAddress::LocalHost), 0));
+        UdpPath path;
+        QVERIFY(path.discover(u"127.0.0.1:%1"_s.arg(peer.localPort())));
+        const auto next = [&] {
+            return until([&] { path.step(); return peer.hasPendingDatagrams(); });
+        };
+        QVERIFY(next());
+        const auto request = peer.receiveDatagram();
+        auto response = request.data();
+        response.replace(0, 4, QByteArray::fromHex("0101000c"));
+        response.append(QByteArray::fromHex("00200008000112345e12a443"));
+        peer.writeDatagram(request.makeReply(response));
+        QVERIFY(until([&] { path.step(); return !path.address().isEmpty(); }));
+        QVERIFY(path.punch(QHostAddress::LocalHost, peer.localPort()));
+        QVERIFY(next());
+        const auto punch = peer.receiveDatagram();
+        QCOMPARE(punch.data(), QByteArray("FL1P"));
+        peer.writeDatagram(punch.makeReply("FL1R"));
+        QVERIFY(until([&] { path.step(); return path.connected(); }));
+        auto stream = path.transport();
+        QByteArray frame(3004, 'f');
+        qToBigEndian<quint32>(3000, frame.data());
+        QVERIFY(stream->writeFrame(frame));
+        QList<QByteArray> fragments;
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY(next());
+            const auto data = peer.receiveDatagram().data();
+            QVERIFY(data.startsWith("FL1D"));
+            fragments.append(data);
+            if (i != 1)
+                peer.writeDatagram(punch.makeReply("FL1A" + data.mid(4, 6)));
+        }
+        QVERIFY(!stream->writable());
+        QVERIFY(next());
+        QCOMPARE(peer.receiveDatagram().data(), fragments[1]);
+        peer.writeDatagram(punch.makeReply("FL1A" + fragments[1].mid(4, 6)));
+        QVERIFY(until([&] { path.step(); return stream->writable(); }));
+        for (int index : {2, 0, 2, 1, 0})
+            peer.writeDatagram(punch.makeReply(fragments[index]));
+        QByteArray result;
+        QVERIFY(until([&] { path.step(); result = stream->readFrame(); return !result.isEmpty(); }));
+        QCOMPARE(result, frame);
+        QVERIFY(stream->readFrame().isEmpty());
+    }
+
+    void returnValidation()
+    {
+        LanSession sender(freePort());
+        QVERIFY(sender.listen(code));
+        QVERIFY(listening(sender));
+        QVERIFY(!sender.connectReturn(u"fling-return://127.0.0.1:42800/"_s + code));
+        QVERIFY(!sender.connectReturn(u"fling-return://8.8.8.8:42800/1234-apple-lantern"_s));
+        QCOMPARE(sender.state(), Phase::Listening);
+        LanSession receiver(freePort());
+        QVERIFY(!receiver.listenReturn(u"not-a-code"_s));
+    }
+
     void connection_data()
     {
         QTest::addColumn<int>("kind");
@@ -124,6 +301,7 @@ private slots:
         QTest::newRow("discovery") << 1;
         QTest::newRow("wrong-code") << 2;
         QTest::newRow("manual-ipv6") << 3;
+        QTest::newRow("udp-hole-punch") << 4;
     }
 
     void connection()
@@ -140,7 +318,37 @@ private slots:
         const auto discovery = freePort();
         LanSession receiver(discovery);
         QUdpSocket probe;
-        if (kind == 1) {
+        UdpPath a, b;
+        if (kind == 4) {
+            // Answer STUN locally. No external DNS, traffic or router configuration.
+            QVERIFY(probe.bind(QHostAddress(QHostAddress::LocalHost), 0));
+            for (auto *path : {&a, &b}) {
+                QVERIFY(path->discover(u"127.0.0.1:%1"_s.arg(probe.localPort())));
+                QVERIFY(until([&] { path->step(); return probe.hasPendingDatagrams(); }));
+                const auto request = probe.receiveDatagram();
+                auto reply = request.data();
+                QCOMPARE(reply.size(), 20);
+                QCOMPARE(reply.left(8), QByteArray::fromHex("000100002112a442"));
+                reply.replace(0, 4, QByteArray::fromHex("0101000c"));
+                reply.append(QByteArray::fromHex("00200008000100005e12a443"));
+                qToBigEndian<quint16>(request.senderPort() ^ 0x2112, reply.data() + 26);
+                auto wrong = reply;
+                wrong[8] ^= 1;
+                probe.writeDatagram(request.makeReply(wrong));
+                QTest::qWait(10);
+                path->step();
+                QVERIFY(path->address().isEmpty());
+                probe.writeDatagram(request.makeReply(reply));
+                QVERIFY(until([&] { path->step(); return !path->address().isEmpty(); }));
+                QCOMPARE(path->address(), u"127.0.0.1:%1"_s.arg(request.senderPort()));
+            }
+            QVERIFY(a.punch(QHostAddress::LocalHost, b.address().section(u':', 1).toUShort()));
+            QVERIFY(b.punch(QHostAddress::LocalHost, a.address().section(u':', 1).toUShort()));
+            QVERIFY(until([&] { a.step(); b.step(); return a.connected() && b.connected(); }));
+            QVERIFY(receiver.listenReturn(code));
+            QVERIFY(sender.useDatagrams(a.transport()));
+            QVERIFY(receiver.useDatagrams(b.transport()));
+        } else if (kind == 1) {
             QVERIFY(receiver.join(code));
             const auto packet = encodeBeacon({BeaconKind::Announce, roomTag(1234), sender.port()});
             QCOMPARE(probe.writeDatagram(packet, QHostAddress::LocalHost, discovery), 16);
@@ -149,6 +357,8 @@ private slots:
             QVERIFY(receiver.join(kind == 2 ? u"1234-apple-lantern"_s : code, endpoint));
         }
         QVERIFY(until([&] {
+            a.step();
+            b.step();
             sender.step();
             receiver.step();
             const auto expected = kind == 2 ? Phase::Failed : Phase::Ready;
@@ -174,6 +384,8 @@ private slots:
         QVERIFY(tx->offer({input.fileName()}));
         using State = TransferStateMachine::State;
         QVERIFY(until([&] {
+            a.step();
+            b.step();
             tx->step();
             rx->step();
             if (rx->state() == State::Offered)

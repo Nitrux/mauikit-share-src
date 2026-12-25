@@ -4,20 +4,60 @@
 <context>
     <name>DirectSendView</name>
     <message>
-        <source>Receive Files</source>
-        <translation>Recibir archivos</translation>
+        <source>Receive with Fling</source>
+        <translation>Recibir con Fling</translation>
     </message>
     <message>
-        <source>Direct Send</source>
-        <translation>Envío directo</translation>
+        <source>Send with Fling</source>
+        <translation>Enviar con Fling</translation>
     </message>
     <message>
-        <source>Pairing code</source>
-        <translation>Código de emparejamiento</translation>
+        <source>Pairing code expired</source>
+        <translation>Código de emparejamiento caducado</translation>
     </message>
     <message>
-        <source>Optional IP address and port</source>
-        <translation>Dirección IP y puerto (opcionales)</translation>
+        <source>Generate a new code to continue sharing.</source>
+        <translation>Genera un código nuevo para seguir compartiendo.</translation>
+    </message>
+    <message>
+        <source>Generate new code</source>
+        <translation>Generar un código nuevo</translation>
+    </message>
+    <message>
+        <source>Receive safely</source>
+        <translation>Recibe de forma segura</translation>
+    </message>
+    <message>
+        <source>Only enter a code from someone you trust.</source>
+        <translation>Introduce únicamente códigos de personas de confianza.</translation>
+    </message>
+    <message>
+        <source>Pairing code or invitation</source>
+        <translation>Código de emparejamiento o invitación</translation>
+    </message>
+    <message>
+        <source>Copy Fling invitation</source>
+        <translation>Copiar invitación de Fling</translation>
+    </message>
+    <message>
+        <source>Invitation copied.</source>
+        <translation>Invitación copiada.</translation>
+    </message>
+    <message>
+        <source>Could not connect directly. A firewall or carrier NAT may be blocking the connection.</source>
+        <translation>No se pudo establecer una conexión directa. Es posible que un cortafuegos o la NAT del operador la estén bloqueando.</translation>
+    </message>
+    <message>
+        <source>Internet sharing unavailable</source>
+        <translation>No se puede compartir por Internet</translation>
+    </message>
+    <message>
+        <source>Fling couldn’t find a public address. Share the code with someone on the same local network.</source>
+        <translation>Fling no encontró una dirección pública. Comparte el código con alguien de la misma red local.</translation>
+    </message>
+    <message>
+        <source>Checking Internet sharing…</source>
+        <translation>Comprobando si se puede compartir por Internet…</translation>
     </message>
     <message>
         <source>Connect</source>
@@ -26,10 +66,6 @@
     <message>
         <source>Connecting…</source>
         <translation>Conectando…</translation>
-    </message>
-    <message>
-        <source>Give this code to the recipient.</source>
-        <translation>Comparte este código con el destinatario.</translation>
     </message>
     <message>
         <source>Waiting for files…</source>
@@ -63,24 +99,36 @@
         <translation>Verificando archivos…</translation>
     </message>
     <message>
-        <source>Transfer complete</source>
-        <translation>Transferencia completada</translation>
+        <source>Open Folder</source>
+        <translation>Abrir carpeta</translation>
     </message>
     <message>
-        <source>Transfer declined</source>
-        <translation>Transferencia rechazada</translation>
+        <source>Transfer complete.</source>
+        <translation>Transferencia completada.</translation>
     </message>
     <message>
-        <source>Transfer cancelled</source>
-        <translation>Transferencia cancelada</translation>
+        <source>Transfer declined.</source>
+        <translation>Transferencia rechazada.</translation>
     </message>
     <message>
-        <source>Transfer failed (%1)</source>
-        <translation>Error en la transferencia (%1)</translation>
+        <source>Transfer cancelled.</source>
+        <translation>Transferencia cancelada.</translation>
     </message>
     <message>
-        <source>Destination folder (absolute path)</source>
-        <translation>Carpeta de destino (ruta absoluta)</translation>
+        <source>Transfer failed.</source>
+        <translation>Error en la transferencia.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Carpeta de destino</translation>
+    </message>
+    <message>
+        <source>No folder selected</source>
+        <translation>Ninguna carpeta seleccionada</translation>
+    </message>
+    <message>
+        <source>Choose</source>
+        <translation>Elegir</translation>
     </message>
     <message>
         <source>Decline</source>
@@ -90,12 +138,164 @@
         <source>Accept</source>
         <translation>Aceptar</translation>
     </message>
+    <message>
+        <source>Copy</source>
+        <translation>Copiar</translation>
+    </message>
+    <message>
+        <source>Could not connect. Check the pairing code and connection details, then try again.</source>
+        <translation>No se pudo establecer la conexión. Revisa el código de emparejamiento y los datos de conexión e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Connect manually</source>
+        <translation>Conectar manualmente</translation>
+    </message>
+    <message>
+        <source>Having trouble connecting?</source>
+        <translation>¿Problemas de conexión?</translation>
+    </message>
+    <message>
+        <source>Manual connection</source>
+        <translation>Conexión manual</translation>
+    </message>
+    <message>
+        <source>Ask the sender for their IP address and port. Enter both below and use the same pairing code.</source>
+        <translation>Pide al remitente su dirección IP y puerto. Introduce ambos a continuación y usa el mismo código de emparejamiento.</translation>
+    </message>
+    <message>
+        <source>Share an address along with the code.</source>
+        <translation>Comparte una dirección junto con el código.</translation>
+    </message>
+    <message>
+        <source>IP address and port</source>
+        <translation>Dirección IP y puerto</translation>
+    </message>
+    <message>
+        <source>Copy address</source>
+        <translation>Copiar dirección</translation>
+    </message>
+    <message>
+        <source>IPv6 network interface</source>
+        <translation>Interfaz de red IPv6</translation>
+    </message>
+    <message>
+        <source>The recipient may need to change the interface name after % to match their device.</source>
+        <translation>Es posible que el destinatario tenga que cambiar el nombre de la interfaz que aparece después de % por el de su dispositivo.</translation>
+    </message>
+    <message>
+        <source>IPv4 address</source>
+        <translation>Dirección IPv4</translation>
+    </message>
+    <message>
+        <source>IPv6 address</source>
+        <translation>Dirección IPv6</translation>
+    </message>
+    <message>
+        <source>IPv6 link-local address</source>
+        <translation>Dirección IPv6 de enlace local</translation>
+    </message>
+    <message>
+        <source>Share privately</source>
+        <translation>Compartir en privado</translation>
+    </message>
+    <message>
+        <source>Only share this code with someone you trust.</source>
+        <translation>Comparte este código solo con personas de confianza.</translation>
+    </message>
+    <message>
+        <source>Show other addresses</source>
+        <translation>Mostrar otras direcciones</translation>
+    </message>
+    <message>
+        <source>Send files?</source>
+        <translation>¿Enviar archivos?</translation>
+    </message>
+    <message>
+        <source>Someone connected with your code. Check with the recipient before sending.</source>
+        <translation>Alguien se conectó con tu código. Confirma la conexión con el destinatario antes de enviar los archivos.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>Enviar</translation>
+    </message>
+    <message>
+        <source>Preparing files…</source>
+        <translation>Preparando archivos…</translation>
+    </message>
+    <message>
+        <source>Check the invitation and pairing code.</source>
+        <translation>Verifica la invitación y el código de emparejamiento.</translation>
+    </message>
+    <message>
+        <source>Could not establish a return connection. Check the network and try again.</source>
+        <translation>No se pudo establecer la conexión inversa. Comprueba la red e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Return invitation</source>
+        <translation>Invitación de retorno</translation>
+    </message>
+    <message>
+        <source>Connection reply</source>
+        <translation>Respuesta de conexión</translation>
+    </message>
+    <message>
+        <source>Send this invitation privately to the sender. Keep this dialog open.</source>
+        <translation>Envía esta invitación en privado al remitente. Mantén abierto este diálogo.</translation>
+    </message>
+    <message>
+        <source>Send this reply privately to the recipient. Keep this dialog open.</source>
+        <translation>Envía esta respuesta en privado al destinatario. Mantén abierto este diálogo.</translation>
+    </message>
+    <message>
+        <source>Paste the sender’s reply</source>
+        <translation>Pega la respuesta del remitente</translation>
+    </message>
+    <message>
+        <source>Enter the sender’s code above to create a return invitation.</source>
+        <translation>Introduce arriba el código del remitente para crear una invitación de retorno.</translation>
+    </message>
+    <message>
+        <source>Share an address or paste the recipient’s return invitation.</source>
+        <translation>Comparte una dirección o pega la invitación de retorno del destinatario.</translation>
+    </message>
+    <message>
+        <source>Paste a return invitation</source>
+        <translation>Pega una invitación de retorno</translation>
+    </message>
+    <message>
+        <source>Use a STUN server</source>
+        <translation>Usar un servidor STUN</translation>
+    </message>
+    <message>
+        <source>STUN server (host:port)</source>
+        <translation>Servidor STUN (host:puerto)</translation>
+    </message>
+    <message>
+        <source>External address discovery</source>
+        <translation>Detección de la dirección externa</translation>
+    </message>
+    <message>
+        <source>The STUN server sees your IP address. Files go directly to the other device.</source>
+        <translation>El servidor STUN ve tu dirección IP. Los archivos se envían directamente al otro dispositivo.</translation>
+    </message>
+    <message>
+        <source>Create return invitation</source>
+        <translation>Crear invitación de retorno</translation>
+    </message>
+    <message>
+        <source>Connect to recipient</source>
+        <translation>Conectar con el destinatario</translation>
+    </message>
 </context>
 <context>
     <name>MauiKit::Share::ShareProvider</name>
     <message>
-        <source>Direct Send</source>
-        <translation>Envío directo</translation>
+        <source>Share with Fling</source>
+        <translation>Compartir con Fling</translation>
     </message>
     <message>
         <source>Copy Path or URI</source>
@@ -143,13 +343,59 @@
 </context>
 <context>
     <name>ShareSheet</name>
-    <message>
-        <source>Open With</source>
-        <translation>Abrir con</translation>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation>
+            <numerusform>%n archivo</numerusform>
+            <numerusform>%n archivos</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation>
+            <numerusform>%n elemento</numerusform>
+            <numerusform>%n elementos</numerusform>
+        </translation>
     </message>
     <message>
         <source>Share</source>
         <translation>Compartir</translation>
+    </message>
+    <message>
+        <source>Email</source>
+        <translation>Correo electrónico</translation>
+    </message>
+    <message>
+        <source>Could not access this device.</source>
+        <translation>No se pudo acceder a este dispositivo.</translation>
+    </message>
+    <message>
+        <source>This device has no writable shared folders.</source>
+        <translation>Este dispositivo no tiene carpetas compartidas con permiso de escritura.</translation>
+    </message>
+    <message>
+        <source>Nearby devices</source>
+        <translation>Dispositivos cercanos</translation>
+    </message>
+    <message>
+        <source>Share with</source>
+        <translation>con</translation>
+    </message>
+    <message>
+        <source>Send to %1</source>
+        <translation>Enviar a %1</translation>
+    </message>
+    <message>
+        <source>Connecting…</source>
+        <translation>Conectando…</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>Enviar</translation>
+    </message>
+    <message>
+        <source>No compatible sharing apps found.</source>
+        <translation>No se encontraron aplicaciones compatibles para compartir.</translation>
     </message>
 </context>
 </TS>

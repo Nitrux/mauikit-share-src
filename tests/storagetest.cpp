@@ -184,7 +184,9 @@ private slots:
         QVERIFY(a.start(0, 0));
         QVERIFY(b.start(0, 0));
         QVERIFY(a.connectDevice(bid, u"127.0.0.1"_s, b.port()));
+        QVERIFY(a.devices().first().toMap().value(u"connecting"_s).toBool());
         QTRY_VERIFY(connected(a) && connected(b));
+        QVERIFY(!a.devices().first().toMap().value(u"connecting"_s).toBool());
         QSignalSpy fromB(&a, &StorageSession::requestFinished);
         QSignalSpy fromA(&b, &StorageSession::requestFinished);
         QCOMPARE(reply(fromA, b.list(aid)).value(u"items"_s).toList().size(), 1);

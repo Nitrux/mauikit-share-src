@@ -51,10 +51,17 @@ class ShareRegistry : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QList<ShareProvider *> providers READ providers NOTIFY providersChanged)
+    Q_PROPERTY(bool queryingMail READ isQueryingMail NOTIFY queryingMailChanged)
+    Q_PROPERTY(QVariantMap preview READ preview NOTIFY requestChanged)
+    Q_PROPERTY(QVariantList destinations READ destinations NOTIFY destinationsChanged)
     Q_PROPERTY(QVariantList applications READ applications NOTIFY applicationsChanged)
 public:
     explicit ShareRegistry(QObject *parent = nullptr);
     Q_INVOKABLE bool registerProvider(ShareProvider *provider);
+    bool isQueryingMail() const { return queryingMail; }
+    QVariantMap preview() const;
+    QVariantList destinations() const;
+    Q_INVOKABLE void refreshMailApplication();
     void setRequest(const ShareRequest &request);
     Q_INVOKABLE void shareFiles(const QList<QUrl> &urls, const QString &targetApp = {});
     Q_INVOKABLE void shareText(const QString &text, const QString &title = {});
@@ -65,6 +72,9 @@ public:
     QVariantList applications() const { return choices; }
 
 Q_SIGNALS:
+    void queryingMailChanged();
+    void requestChanged();
+    void destinationsChanged();
     void providersChanged();
     void applicationsChanged();
     void directRequested(QVariantMap request);
@@ -75,6 +85,8 @@ private:
     friend class OpenWithProvider;
     QList<ShareProvider *> registered;
     ShareRequest current;
+    QVariantMap mail;
+    bool queryingMail = false;
     QVariantList choices;
     QList<QList<QStringList>> commands;
 };

@@ -1,6 +1,9 @@
 #include "directsessions.h"
 #include <lan/lansession.h>
-#include <transport/online.h>
+#include <lan/invitation_p.h>
+#include <lan/portmapping_p.h>
+#include <transport/udp_p.h>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <utility>
 
@@ -12,32 +15,114 @@ class SessionWorker final : public QObject
 {
     Q_OBJECT
 public:
-    OnlineSession::Options options;
-    bool local = false;
+    quint16 port = 0;
     bool sender = false;
+    int pairingTimeout = 0;
+    bool requireConfirmation = false;
     QStringList sources;
-    QString target, code, address;
+    QString target, code, address, stunServer;
+    bool reverse = false;
 
     void run()
     {
-        if (local) {
-            lan = std::make_unique<LanSession>(options.discoveryPort);
-            if (!(sender ? lan->listen({}, options.lanPort) : lan->join(code, address)))
+        lan = std::make_unique<LanSession>();
+        if (reverse) {
+            if (!lan->listenReturn(code, port))
                 return stop(u"failed"_s, u"invalid_lan_request"_s);
-        } else {
-            online = std::make_unique<OnlineSession>(options);
-            if (!(sender ? online->create() : online->join(code)))
-                return stop(u"failed"_s, online->error());
+            announced = lan->code();
+            pairingClock.start();
+            remaining = pairingTimeout;
+            Q_EMIT status(u"return_wait"_s);
+            if (stunServer.isEmpty()) {
+                mapping = std::make_unique<PortMapping>();
+                mapping->start(lan->port(), remaining);
+                preparingInvitation = true;
+            } else if (!discover(stunServer)) {
+                return stop(u"failed"_s, u"return_failed"_s);
+            }
+        } else if (!(sender ? lan->listen({}, port) : lan->join(code, address))) {
+            return stop(u"failed"_s, u"invalid_lan_request"_s);
         }
         timer = new QTimer(this);
         connect(timer, &QTimer::timeout, this, &SessionWorker::advance);
         timer->start(10);
     }
 
+    bool discover(const QString &server)
+    {
+        udp = std::make_unique<UdpPath>();
+        if (udp->discover(server))
+            return true;
+        udp.reset();
+        return false;
+    }
+
+    void connectReturn(const QString &text, const QString &server)
+    {
+        if (!lan || lan->state() != LanSession::State::Listening || ended || !peerAddress.isNull())
+            return Q_EMIT returnFailed();
+        if (sender && text.startsWith(u"fling-return://")) {
+            if (!lan->connectReturn(text))
+                return Q_EMIT returnFailed();
+            Q_EMIT status(u"connecting"_s);
+            return;
+        }
+        const auto prefix = sender ? u"fling-udp://"_s : u"fling-reply://"_s;
+        if (!text.startsWith(prefix))
+            return Q_EMIT returnFailed();
+        const auto parsed = Invitation::parse(u"fling://"_s + text.sliced(prefix.size()));
+        if (!parsed || parsed->code != announced || parsed->endpoints.size() != 1)
+            return Q_EMIT returnFailed();
+        const QUrl endpoint(u"fling://"_s + parsed->endpoints.first());
+        const QHostAddress ip(endpoint.host());
+        if (ip.protocol() != QAbstractSocket::IPv4Protocol || (sender && !discover(server)))
+            return Q_EMIT returnFailed();
+        if (!sender && (!reverse || !udp || !udp->punch(ip, endpoint.port())))
+            return Q_EMIT returnFailed();
+        peerAddress = ip;
+        peerPort = endpoint.port();
+        Q_EMIT status(u"connecting"_s);
+    }
+
+    void checkInternet()
+    {
+        if (!sender || !lan || lan->state() != LanSession::State::Listening)
+            return;
+        if (!Invitation::create(announced, endpoints).isEmpty()) {
+            Q_EMIT internetChecked(true);
+            return;
+        }
+        probe = std::make_unique<PortMapping>();
+        probe->probe();
+    }
+
+    void requestInvitation()
+    {
+        if (!lan || lan->state() != LanSession::State::Listening || !sender || remaining <= 0) {
+            Q_EMIT invitation({});
+            return;
+        }
+        if (!mapping) {
+            mapping = std::make_unique<PortMapping>();
+            mapping->start(lan->port(), remaining);
+        }
+        preparingInvitation = true;
+    }
+
     void cancel()
     {
         if (!ended)
             stop(u"cancelled"_s);
+    }
+
+    void confirmSend()
+    {
+        if (!sender || !transfer || transfer->state() != Phase::Idle)
+            return;
+        if (!transfer->offer(sources, target))
+            return stop(u"failed"_s, u"offer_failed"_s);
+        total = transfer->manifest().value(u"total_bytes"_s).toInteger();
+        update();
     }
 
     void decide(bool accepted, const QString &value)
@@ -51,7 +136,11 @@ public:
 
 Q_SIGNALS:
     void status(QString value);
-    void mode(bool local);
+    void returnReady(QString invitation);
+    void returnFailed();
+    void internetChecked(bool available);
+    void invitation(QString value);
+    void countdown(int seconds);
     void available(QString pairing, QStringList endpoints);
     void offered(QVariantMap manifest);
     void counters(qint64 bytes, qint64 total);
@@ -61,8 +150,16 @@ Q_SIGNALS:
 private:
     QTimer *timer = nullptr;
     std::unique_ptr<LanSession> lan;
-    std::unique_ptr<OnlineSession> online;
+    std::unique_ptr<PortMapping> probe, mapping;
+    bool preparingInvitation = false;
+    std::unique_ptr<UdpPath> udp;
+    QHostAddress peerAddress;
+    quint16 peerPort = 0;
+    bool udpAnnounced = false, usingUdp = false;
+    QElapsedTimer drain;
     std::unique_ptr<TransferStateMachine> transfer;
+    QElapsedTimer pairingClock;
+    int remaining = 0;
     QString announced;
     QStringList endpoints;
     bool ended = false;
@@ -76,11 +173,13 @@ private:
             timer->stop();
         const auto paths = transfer ? transfer->receivedPaths() : QStringList{};
         transfer.reset();
+        udp.reset();
         lan.reset();
-        online.reset();
+        probe.reset();
+        mapping.reset();
         code.clear();
         if (sender)
-            Q_EMIT available({}, {});
+            announce({}, {});
         if (state == u"failed")
             Q_EMIT failure(reason);
         else {
@@ -94,6 +193,14 @@ private:
     {
         if (announced == pairing && endpoints == addresses)
             return;
+        if (pairing != announced && pairingTimeout > 0) {
+            if (pairing.isEmpty())
+                pairingClock.invalidate();
+            else
+                pairingClock.start();
+            remaining = pairing.isEmpty() ? 0 : pairingTimeout;
+            Q_EMIT countdown(remaining);
+        }
         announced = pairing;
         endpoints = addresses;
         Q_EMIT available(pairing, addresses);
@@ -101,51 +208,87 @@ private:
 
     void advance()
     {
+        if (udp)
+            udp->step();
+        if (drain.isValid()) {
+            if (drain.elapsed() > 4000 || (!udp->pending() && drain.elapsed() > 800))
+                stop(previous == Phase::Finished ? u"finished"_s : u"rejected"_s);
+            return;
+        }
         if (transfer) {
             transfer->step();
             update();
             return;
         }
-        if (lan) {
-            lan->step();
-            using State = LanSession::State;
-            if (lan->state() == State::Failed || lan->state() == State::Collision)
-                return stop(u"failed"_s, lan->state() == State::Collision ? u"room_collision"_s : u"lan_failed"_s);
-            if (sender && lan->state() == State::Listening && announced.isEmpty()) {
+        if (pairingClock.isValid()) {
+            const auto seconds = pairingTimeout - pairingClock.elapsed() / 1000;
+            if (seconds <= 0)
+                return reverse ? stop(u"failed"_s, u"return_failed"_s) : stop(u"expired"_s);
+            if (seconds != remaining) {
+                remaining = int(seconds);
+                Q_EMIT countdown(remaining);
+            }
+        }
+        using State = LanSession::State;
+        if (udp && !usingUdp && lan->state() == State::Listening) {
+            if (udp->failed())
+                return stop(u"failed"_s, u"return_failed"_s);
+            if (!udpAnnounced && !udp->address().isEmpty()) {
+                const auto text = Invitation::create(announced, {udp->address()});
+                if (text.isEmpty() || (sender && !udp->punch(peerAddress, peerPort)))
+                    return stop(u"failed"_s, u"return_failed"_s);
+                udpAnnounced = true;
+                Q_EMIT returnReady((sender ? u"fling-reply://"_s : u"fling-udp://"_s) + text.sliced(8));
+            }
+            if (udp->connected()) {
+                if (!lan->useDatagrams(udp->transport()))
+                    return stop(u"failed"_s, u"return_failed"_s);
+                usingUdp = true;
+            }
+        }
+        lan->step();
+        if (lan->state() == State::Failed || lan->state() == State::Collision)
+            return stop(u"failed"_s, lan->state() == State::Collision ? u"room_collision"_s : u"lan_failed"_s);
+        if ((sender || reverse) && lan->state() == State::Listening) {
+            if (announced.isEmpty()) {
                 announce(lan->code(), lan->localEndpoints());
                 Q_EMIT status(u"waiting"_s);
             }
-            transfer = lan->takeTransfer();
-        } else {
-            online->step();
-            if (online->state() == OnlineSession::State::Failed)
-                return stop(u"failed"_s, online->error());
-            if (!local && online->route() == OnlineSession::Route::Offline) {
-                local = true;
-                Q_EMIT mode(true);
+            if (probe && probe->finished()) {
+                Q_EMIT internetChecked(probe->available());
+                probe.reset();
             }
-            if (sender && (online->state() == OnlineSession::State::Waiting
-                           || online->state() == OnlineSession::State::Offline)) {
-                const auto pairing = online->code();
-                if (pairing != announced) {
-                    announce(pairing, online->localEndpoints());
-                    Q_EMIT status(u"waiting"_s);
-                } else if (local && endpoints.isEmpty()) {
-                    announce(pairing, online->localEndpoints());
+            if (preparingInvitation && mapping->finished()) {
+                preparingInvitation = false;
+                auto candidates = lan->localEndpoints();
+                if (mapping->endpoint().isEmpty())
+                    mapping.reset();
+                else
+                    candidates.append(mapping->endpoint());
+                const auto text = Invitation::create(announced, candidates);
+                if (reverse) {
+                    if (text.isEmpty())
+                        return stop(u"failed"_s, u"return_failed"_s);
+                    Q_EMIT returnReady(u"fling-return://"_s + text.sliced(8));
+                } else {
+                    Q_EMIT invitation(text);
                 }
             }
-            transfer = online->takeTransfer();
         }
+        transfer = lan->takeTransfer();
         if (!transfer)
             return;
         lan.reset();
-        online.reset();
+        if (!usingUdp)
+            udp.reset();
         timer->setInterval(2);
         if (sender) {
             announce({}, {});
-            if (!transfer->offer(sources, target))
-                return stop(u"failed"_s, u"offer_failed"_s);
-            total = transfer->manifest().value(u"total_bytes"_s).toInteger();
+            if (requireConfirmation)
+                Q_EMIT status(u"confirm_send"_s);
+            else
+                confirmSend();
+            return;
         }
         update();
     }
@@ -163,6 +306,10 @@ private:
         }
         if (!changed)
             return;
+        if (usingUdp && (phase == Phase::Finished || phase == Phase::Rejected)) {
+            drain.start();
+            return;
+        }
         switch (phase) {
         case Phase::AwaitOffer: Q_EMIT status(u"awaiting_offer"_s); break;
         case Phase::Offered:
@@ -207,7 +354,7 @@ void DirectSession::fail(const QString &reason)
     Q_EMIT failed(reason);
 }
 
-SessionWorker *DirectSession::begin(bool manual)
+SessionWorker *DirectSession::begin(bool internet)
 {
     if (status != u"idle")
         return nullptr;
@@ -217,16 +364,16 @@ SessionWorker *DirectSession::begin(bool manual)
     }
     threadHandle = new QThread(this);
     worker = new SessionWorker;
-    worker->options.server = relayUrl;
-    worker->options.lanPort = quint16(lanPort);
-    local = worker->local = manual || localOnly || relayUrl.isEmpty();
+    worker->port = quint16(lanPort);
+    if (internet) {
+        local = false;
+        Q_EMIT localModeChanged();
+    }
     connect(threadHandle, &QThread::finished, worker, &QObject::deleteLater);
+    connect(worker, &SessionWorker::returnReady, this, &DirectSession::returnReady);
+    connect(worker, &SessionWorker::returnFailed, this, &DirectSession::returnFailed);
     connect(worker, &SessionWorker::status, this, &DirectSession::setState);
     connect(worker, &SessionWorker::failure, this, &DirectSession::fail);
-    connect(worker, &SessionWorker::mode, this, [this](bool value) {
-        local = value;
-        Q_EMIT localModeChanged();
-    });
     connect(worker, &SessionWorker::counters, this, [this](qint64 count, qint64 size) {
         bytes = count;
         total = size;
@@ -234,6 +381,13 @@ SessionWorker *DirectSession::begin(bool manual)
     });
     connect(threadHandle, &QThread::started, worker, &SessionWorker::run);
     return worker;
+}
+
+void DirectSession::connectReturn(const QString &invitation, const QString &server)
+{
+    if (localOnly || !worker || (state() != u"waiting" && state() != u"return_wait"))
+        return Q_EMIT returnFailed();
+    QMetaObject::invokeMethod(worker, &SessionWorker::connectReturn, Qt::QueuedConnection, invitation, server);
 }
 
 void DirectSession::cancel()
@@ -262,6 +416,14 @@ void SendSession::start()
     if (!begin(false))
         return;
     worker->sender = true;
+    connect(worker, &SessionWorker::internetChecked, this, &SendSession::internetChecked);
+    connect(worker, &SessionWorker::invitation, this, &SendSession::invitationReady);
+    worker->pairingTimeout = pairingTimeout;
+    connect(worker, &SessionWorker::countdown, this, [this](int seconds) {
+        remaining = seconds;
+        Q_EMIT secondsRemainingChanged();
+    });
+    worker->requireConfirmation = requireConfirmation;
     worker->sources = paths;
     worker->target = targetApp;
     connect(worker, &SessionWorker::available, this, [this](const QString &value, const QStringList &addresses) {
@@ -280,6 +442,29 @@ void SendSession::start()
     launch();
 }
 
+void SendSession::checkInternet()
+{
+    if (!localOnly && state() == u"waiting" && worker)
+        QMetaObject::invokeMethod(worker, &SessionWorker::checkInternet, Qt::QueuedConnection);
+}
+
+void SendSession::requestInvitation()
+{
+    if (localOnly || state() != u"waiting" || !worker) {
+        Q_EMIT invitationReady({});
+        return;
+    }
+    QMetaObject::invokeMethod(worker, &SessionWorker::requestInvitation, Qt::QueuedConnection);
+}
+
+void SendSession::confirmSend()
+{
+    if (state() != u"confirm_send")
+        return;
+    setState(u"preparing"_s);
+    QMetaObject::invokeMethod(worker, &SessionWorker::confirmSend, Qt::QueuedConnection);
+}
+
 ReceiveSession::ReceiveSession(QObject *parent) : DirectSession(parent)
 {
     connect(this, &DirectSession::countersChanged, this, [this] { Q_EMIT progress(bytes, total); });
@@ -287,8 +472,24 @@ ReceiveSession::ReceiveSession(QObject *parent) : DirectSession(parent)
 
 void ReceiveSession::start()
 {
-    if (!begin(!manualPeerAddress.isEmpty()))
+    launchReceiver(false, {});
+}
+
+void ReceiveSession::startReturn(const QString &server)
+{
+    launchReceiver(true, server);
+}
+
+void ReceiveSession::launchReceiver(bool reverse, const QString &server)
+{
+    const bool internet = reverse || code.startsWith(u"fling://");
+    if (internet && localOnly)
+        return fail(u"invalid_lan_request"_s);
+    if (!begin(internet))
         return;
+    worker->reverse = reverse;
+    worker->stunServer = server;
+    worker->pairingTimeout = reverse ? 300 : 0;
     worker->code = code;
     worker->address = manualPeerAddress;
     connect(worker, &SessionWorker::offered, this, [this](const QVariantMap &value) {

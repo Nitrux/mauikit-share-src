@@ -13,7 +13,6 @@ class DirectSession : public QObject
 {
     Q_OBJECT
     QML_ANONYMOUS
-    Q_PROPERTY(QUrl relayUrl MEMBER relayUrl NOTIFY relayUrlChanged)
     Q_PROPERTY(bool localOnly MEMBER localOnly NOTIFY localOnlyChanged)
     Q_PROPERTY(int lanPort MEMBER lanPort NOTIFY lanPortChanged)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
@@ -28,9 +27,11 @@ public:
     bool isLocalMode() const { return local; }
     QString error() const { return failure; }
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE void connectReturn(const QString &invitation, const QString &stunServer = {});
 
 Q_SIGNALS:
-    void relayUrlChanged();
+    void returnReady(QString invitation);
+    void returnFailed();
     void localOnlyChanged();
     void lanPortChanged();
     void stateChanged();
@@ -41,16 +42,17 @@ Q_SIGNALS:
 
 protected:
     explicit DirectSession(QObject *parent);
-    SessionWorker *begin(bool manual);
+    SessionWorker *begin(bool internet);
     void launch();
     void setState(const QString &value);
     void fail(const QString &reason);
     SessionWorker *worker = nullptr;
     qint64 bytes = 0, total = 0;
 
+    bool localOnly = false;
+
 private:
-    QUrl relayUrl;
-    bool localOnly = false, local = false;
+    bool local = true;
     int lanPort = 0;
     QString status = QStringLiteral("idle"), failure;
     QThread *threadHandle = nullptr;
@@ -60,6 +62,9 @@ class SendSession : public DirectSession
 {
     Q_OBJECT
     QML_ELEMENT
+    Q_PROPERTY(int pairingTimeout MEMBER pairingTimeout NOTIFY pairingTimeoutChanged)
+    Q_PROPERTY(int secondsRemaining READ secondsRemaining NOTIFY secondsRemainingChanged)
+    Q_PROPERTY(bool requireConfirmation MEMBER requireConfirmation NOTIFY requireConfirmationChanged)
     Q_PROPERTY(QList<QUrl> files MEMBER files NOTIFY filesChanged)
     Q_PROPERTY(QString targetApp MEMBER targetApp NOTIFY targetAppChanged)
     Q_PROPERTY(QString code READ code NOTIFY codeChanged)
@@ -68,12 +73,21 @@ class SendSession : public DirectSession
 
 public:
     explicit SendSession(QObject *parent = nullptr);
+    int secondsRemaining() const { return remaining; }
     QString code() const { return pairing; }
     QStringList localEndpoints() const { return endpoints; }
     qint64 bytesSent() const { return bytes; }
     Q_INVOKABLE void start();
+    Q_INVOKABLE void confirmSend();
+    Q_INVOKABLE void checkInternet();
+    Q_SIGNAL void internetChecked(bool available);
+    Q_INVOKABLE void requestInvitation();
+    Q_SIGNAL void invitationReady(QString invitation);
 
 Q_SIGNALS:
+    void pairingTimeoutChanged();
+    void secondsRemainingChanged();
+    void requireConfirmationChanged();
     void filesChanged();
     void targetAppChanged();
     void codeChanged();
@@ -83,6 +97,9 @@ Q_SIGNALS:
     void finished();
 
 private:
+    int pairingTimeout = 0; // Seconds, zero keeps the transport default.
+    int remaining = 0;
+    bool requireConfirmation = false;
     QList<QUrl> files;
     QString targetApp, pairing;
     QStringList endpoints;
@@ -106,6 +123,7 @@ public:
     QString targetApp() const { return offer.value(QStringLiteral("target_app")).toString(); }
     qint64 bytesReceived() const { return bytes; }
     Q_INVOKABLE void start();
+    Q_INVOKABLE void startReturn(const QString &stunServer = {});
     Q_INVOKABLE void accept(QUrl destUrl);
     Q_INVOKABLE void reject(QString reason = {});
 
@@ -119,6 +137,7 @@ Q_SIGNALS:
     void finished(QStringList paths, QString targetApp);
 
 private:
+    void launchReceiver(bool reverse, const QString &server);
     QString code, manualPeerAddress;
     QVariantMap offer;
     QStringList paths;
