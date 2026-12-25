@@ -65,8 +65,8 @@ write_basic_package_version_file("${version_file}"
     VERSION "${PROJECT_VERSION}"
     COMPATIBILITY SameMajorVersion)
 install(EXPORT MauiKitShareTargets NAMESPACE MauiKit:: DESTINATION ${package_dir})
-install(FILES cmake/MauiKitShareConfig.cmake DESTINATION ${package_dir}
-    RENAME "${package_name}Config.cmake")
+configure_file(cmake/MauiKitShareConfig.cmake "${CMAKE_CURRENT_BINARY_DIR}/${package_name}Config.cmake" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${package_name}Config.cmake" DESTINATION ${package_dir})
 install(FILES "${version_file}" DESTINATION ${package_dir})
 add_custom_target(uninstall COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/uninstall.cmake")
 
