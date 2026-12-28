@@ -1,4 +1,5 @@
 #include "udp_p.h"
+#include "../../ports_p.h"
 #include <protocol/protocol.h>
 #include <QBitArray>
 #include <QElapsedTimer>
@@ -207,7 +208,7 @@ bool UdpPath::discover(const QString &server)
     const QUrl url(u"stun://"_s + server, QUrl::StrictMode);
     if (link->clock.isValid() || !url.isValid() || url.host().isEmpty() || url.port(3478) <= 0
         || !url.path().isEmpty() || url.hasFragment() || url.hasQuery() || !url.userInfo().isEmpty()
-        || !link->socket.bind(QHostAddress(QHostAddress::AnyIPv4), 0))
+        || !Ports::bindFling(link->socket))
         return false;
     link->clock.start();
     link->deadline = 6500;

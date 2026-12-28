@@ -1,4 +1,5 @@
 #include "lansession.h"
+#include "../../ports_p.h"
 #include "beacon.h"
 #include "invitation_p.h"
 #include <protocol/protocol.h>
@@ -96,7 +97,7 @@ struct LanSession::Private {
     State phase = State::Idle;
     Role role = Role::Sender;
     quint16 discoveryPort, listenPort = 0;
-    QString pairing;
+    QString pairing, error;
     QByteArray tag;
     Multicast ipv4{group4}, ipv6{group6};
     class Server final : public QTcpServer
@@ -310,6 +311,7 @@ LanSession::LanSession(quint16 port) : d(std::make_unique<Private>(port)) {}
 LanSession::~LanSession() { cancel(); }
 LanSession::State LanSession::state() const { return d->phase; }
 QString LanSession::code() const { return d->pairing; }
+QString LanSession::error() const { return d->error; }
 quint16 LanSession::port() const { return d->server.serverPort(); }
 
 QStringList LanSession::localEndpoints() const
@@ -348,6 +350,8 @@ bool LanSession::listen(const QString &code, quint16 lanPort)
     d->listenPort = lanPort;
     d->ipv4.open(d->discoveryPort);
     d->ipv6.open(d->discoveryPort);
+    if (d->ipv4.interfaces.isEmpty() && d->ipv6.interfaces.isEmpty())
+        qWarning() << "MauiKit Share: no multicast interface available for discovery; use a manual address";
     d->phase = State::CheckingRoom;
     return true;
 }
@@ -390,7 +394,8 @@ bool LanSession::listenReturn(const QString &code, quint16 port)
     d->role = Role::Receiver;
     d->reverse = true;
     d->server.setMaxPendingConnections(2);
-    if (!d->server.listen(QHostAddress::Any, port)) {
+    if (!Ports::listen(d->server, port, Ports::Fling)) {
+        d->error = u"listen_failed"_s;
         d->stop(State::Failed);
         return false;
     }
@@ -440,7 +445,8 @@ void LanSession::step()
         if (d->timer.elapsed() < 250)
             return;
         d->server.setMaxPendingConnections(2);
-        if (!d->server.listen(QHostAddress::Any, d->listenPort)) {
+        if (!Ports::listen(d->server, d->listenPort, Ports::Fling)) {
+            d->error = u"listen_failed"_s;
             d->stop(State::Failed);
             return;
         }
@@ -455,18 +461,26 @@ void LanSession::step()
         break;
     case State::Discovering: {
         constexpr int times[] = {0, 300, 800};
-        if (d->timer.elapsed() >= 15000)
+        if (d->timer.elapsed() >= 15000) {
+            d->error = d->ipv4.interfaces.isEmpty() && d->ipv6.interfaces.isEmpty()
+                ? u"discovery_unavailable"_s : u"discovery_timeout"_s;
             d->stop(State::Failed);
-        else if (d->sweep < 3 && d->timer.elapsed() >= times[d->sweep]) {
+        } else if (d->sweep < 3 && d->timer.elapsed() >= times[d->sweep]) {
             d->multicast(BeaconKind::WhoHas);
             ++d->sweep;
         }
         break;
     }
     case State::Connecting:
-        if (d->timer.elapsed() >= 5000 || d->peer->state() == QAbstractSocket::UnconnectedState)
+        if (d->timer.elapsed() >= 5000 || d->peer->state() == QAbstractSocket::UnconnectedState) {
+            if (d->alternatives.isEmpty()) {
+                if (d->peer->error() == QAbstractSocket::ConnectionRefusedError)
+                    d->error = u"connection_refused"_s;
+                else if (d->timer.elapsed() >= 5000 || d->peer->error() == QAbstractSocket::SocketTimeoutError)
+                    d->error = u"connection_timeout"_s;
+            }
             d->nextCandidate();
-        else if (d->peer->state() == QAbstractSocket::ConnectedState)
+        } else if (d->peer->state() == QAbstractSocket::ConnectedState)
             d->begin();
         break;
     case State::Handshake:

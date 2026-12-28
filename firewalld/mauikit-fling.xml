@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>MauiKit Fling</short>
+  <description>Discover Fling peers and receive direct file transfers, including reverse and UDP connections.</description>
+  <port protocol="udp" port="40822"/>
+  <port protocol="tcp" port="40824-40833"/>
+  <port protocol="udp" port="40824-40833"/>
+</service>

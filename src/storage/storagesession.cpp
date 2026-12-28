@@ -4,7 +4,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
-#include <QLockFile>
+#include "../ports_p.h"
+#include <sys/file.h>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
 #include <QSaveFile>
@@ -205,7 +206,9 @@ struct Connection : QObject {
 struct StorageSession::Private : QObject {
     StorageSession *owner;
     QString directory;
-    std::unique_ptr<QLockFile> lock;
+    QFile lock;
+    QString error;
+    QTimer retry;
     Identity identity;
     QVariantMap peers;
     QMap<QString, QVariantMap> discovered;
@@ -218,25 +221,8 @@ struct StorageSession::Private : QObject {
 
     explicit Private(StorageSession *session) : owner(session)
     {
-        if (sodium_init() < 0)
-            return;
-        const auto config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-        if (config.isEmpty())
-            return;
-        directory = config + u"/mauikit-share-storage"_s;
-        if (!QDir().mkpath(directory) || QFileInfo(directory).isSymLink()
-            || !QFile::setPermissions(directory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
-            return;
-        directory = QFileInfo(directory).canonicalFilePath();
-        if (directory.isEmpty())
-            return;
-        lock = std::make_unique<QLockFile>(directory + u"/session.lock"_s);
-        lock->setStaleLockTime(0);
-        if (!lock->tryLock() || !identity.load(directory + u"/identity"_s))
-            return;
-        QFile file(directory + u"/devices.cbor"_s);
-        if (file.open(QIODevice::ReadOnly))
-            peers = QCborValue::fromCbor(file.readAll()).toMap().toVariantMap();
+        retry.setInterval(2000);
+        connect(&retry, &QTimer::timeout, session, &StorageSession::retryIdentity);
         connect(&server, &QTcpServer::newConnection, this, [this] {
             while (auto *socket = server.nextPendingConnection()) {
                 if (peers.isEmpty() || connections.size() >= 16 || !onLan(socket->peerAddress()))
@@ -247,6 +233,68 @@ struct StorageSession::Private : QObject {
         });
         connect(&timer, &QTimer::timeout, this, [this] { announce(); });
         connect(&udp, &QUdpSocket::readyRead, this, [this] { discover(); });
+        initialize();
+    }
+
+    bool report(const QString &reason)
+    {
+        if (error != reason) {
+            error = reason;
+            if (!error.isEmpty())
+                qWarning() << "MauiKit Share storage:" << error;
+            Q_EMIT owner->startupErrorChanged();
+        }
+        return reason.isEmpty();
+    }
+
+    bool initialize()
+    {
+        if (!identity.pub.isEmpty())
+            return true;
+        retry.stop();
+        if (sodium_init() < 0)
+            return report(u"crypto"_s);
+        const auto config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        if (config.isEmpty())
+            return report(u"directory"_s);
+        directory = config + u"/mauikit-share-storage"_s;
+        if (!QDir().mkpath(directory) || QFileInfo(directory).isSymLink()
+            || !QFile::setPermissions(directory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
+            return report(u"directory"_s);
+        directory = QFileInfo(directory).canonicalFilePath();
+        if (directory.isEmpty())
+            return report(u"directory"_s);
+
+        // Linux releases the advisory lock on process exit. Never unlink a live lock
+        // or rely on a PID, hostname or timestamp left behind by a previous run.
+        const auto path = QFile::encodeName(directory + u"/session.lock"_s);
+        const int fd = ::open(path.constData(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
+        if (fd < 0)
+            return report(u"lock"_s);
+        if (!lock.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle)) {
+            ::close(fd);
+            return report(u"lock"_s);
+        }
+        struct stat info{};
+        if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() || info.st_nlink != 1) {
+            lock.close();
+            return report(u"lock"_s);
+        }
+        if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+            const bool busy = errno == EWOULDBLOCK;
+            lock.close();
+            if (busy)
+                retry.start();
+            return report(busy ? u"busy"_s : u"lock"_s);
+        }
+        if (!identity.load(directory + u"/identity"_s)) {
+            lock.close();
+            return report(u"identity"_s);
+        }
+        QFile file(directory + u"/devices.cbor"_s);
+        if (file.open(QIODevice::ReadOnly))
+            peers = QCborValue::fromCbor(file.readAll()).toMap().toVariantMap();
+        return report({});
     }
 
     ~Private() override { shutdown(); }
@@ -497,6 +545,19 @@ StorageSession::~StorageSession()
     disconnect();
     d->shutdown();
 }
+QString StorageSession::startupError() const { return d->error; }
+
+bool StorageSession::retryIdentity()
+{
+    if (!d->identity.pub.isEmpty())
+        return true;
+    if (!d->initialize())
+        return false;
+    Q_EMIT deviceIdChanged();
+    Q_EMIT devicesChanged();
+    return true;
+}
+
 bool StorageSession::enabled() const { return d->server.isListening(); }
 int StorageSession::port() const { return d->server.serverPort(); }
 QString StorageSession::deviceId() const { return QString::fromLatin1(d->identity.pub.toHex()); }
@@ -560,20 +621,26 @@ bool StorageSession::unshareFolder(const QString &id, const QString &alias)
 
 bool StorageSession::start(int tcpPort, int discoveryPort)
 {
-    if (enabled() || deviceId().isEmpty() || tcpPort < 0 || tcpPort > 65535
-        || discoveryPort < 0 || discoveryPort > 65535 || !d->server.listen(QHostAddress::Any, tcpPort))
+    if (enabled() || !retryIdentity() || tcpPort < 0 || tcpPort > 65535
+        || discoveryPort < 0 || discoveryPort > 65535)
         return false;
+    if (!Ports::listen(d->server, quint16(tcpPort), Ports::Storage))
+        return d->report(u"listen"_s);
+    d->report({});
     d->discoveryPort = quint16(discoveryPort);
+    bool joined = false;
     if (discoveryPort && d->udp.bind(QHostAddress(QHostAddress::AnyIPv4), discoveryPort,
                                      QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
         d->udp.setSocketOption(QAbstractSocket::MulticastTtlOption, 1);
         const auto interfaces = QNetworkInterface::allInterfaces();
         for (const auto &nic : interfaces)
             if (Private::eligible(nic))
-                d->udp.joinMulticastGroup(group, nic);
+                joined |= d->udp.joinMulticastGroup(group, nic);
         d->timer.start(4000);
         d->announce();
     }
+    if (discoveryPort && !joined)
+        d->report(u"discovery"_s);
     Q_EMIT enabledChanged();
     return true;
 }
@@ -582,6 +649,7 @@ void StorageSession::stop()
 {
     if (enabled()) {
         d->shutdown();
+        d->report({});
         Q_EMIT enabledChanged();
         Q_EMIT devicesChanged();
     }

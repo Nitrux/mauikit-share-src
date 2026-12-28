@@ -87,6 +87,17 @@ Maui.InfoDialog {
         }
     }
 
+    function networkError(reason) {
+        switch (reason) {
+        case "listen_failed": return qsTr("No Fling port is available. Close another transfer and try again.")
+        case "discovery_unavailable": return qsTr("Discovery is unavailable. Enter the address and port manually.")
+        case "discovery_timeout": return qsTr("Sender not found. Check the code or enter the address and port.")
+        case "connection_refused": return qsTr("Connection refused. Check the address and port.")
+        case "connection_timeout": return qsTr("Connection timed out. Check the network and firewall.")
+        default: return ""
+        }
+    }
+
     readonly property Component receiver: Component {
         Direct.ReceiveSession {
             id: attempt
@@ -95,6 +106,16 @@ Maui.InfoDialog {
             onFailed: reason => {
                 if (view.session !== attempt)
                     return
+                const message = view.networkError(reason)
+                if (message) {
+                    view.returnLink = ""
+                    view.session = null
+                    attempt.destroy()
+                    if (!pairing.invitation)
+                        manual.checked = true
+                    view.alert(message, 2)
+                    return
+                }
                 if (reason === "return_failed" || (reason === "lan_failed" && view.returnLink)) {
                     view.returnLink = ""
                     view.session = null
@@ -230,7 +251,7 @@ Maui.InfoDialog {
         case "cancelled": return qsTr("Transfer cancelled.")
         case "failed": return view.session.error === "return_failed"
             ? qsTr("Could not establish a return connection. Check the network and try again.")
-            : qsTr("Transfer failed.")
+            : view.networkError(view.session.error) || qsTr("Transfer failed.")
         default: return ""
         }
     }

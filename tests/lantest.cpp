@@ -52,6 +52,32 @@ class LanTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void boundedListeners()
+    {
+        LanSession sender(freePort()), receiver(freePort());
+        QVERIFY(sender.listen(code));
+        QVERIFY(listening(sender));
+        QVERIFY(receiver.listenReturn(code));
+        for (auto port : {sender.port(), receiver.port()})
+            QVERIFY(port >= 40824 && port <= 40833);
+        QVERIFY(sender.port() != receiver.port());
+        LanSession conflict(freePort());
+        QVERIFY(!conflict.listenReturn(code, sender.port()));
+        QCOMPARE(conflict.error(), u"listen_failed"_s);
+    }
+
+    void connectionRefused()
+    {
+        QTcpServer unused;
+        QVERIFY(unused.listen(QHostAddress::LocalHost));
+        const auto endpoint = u"127.0.0.1:%1"_s.arg(unused.serverPort());
+        unused.close();
+        LanSession receiver;
+        QVERIFY(receiver.join(code, endpoint));
+        QVERIFY(until([&] { receiver.step(); return receiver.state() == Phase::Failed; }));
+        QCOMPARE(receiver.error(), u"connection_refused"_s);
+    }
+
     void gatewayProbe_data()
     {
         QTest::addColumn<QByteArray>("reply");
@@ -245,6 +271,7 @@ private slots:
         };
         QVERIFY(next());
         const auto request = peer.receiveDatagram();
+        QVERIFY(request.senderPort() >= 40824 && request.senderPort() <= 40833);
         auto response = request.data();
         response.replace(0, 4, QByteArray::fromHex("0101000c"));
         response.append(QByteArray::fromHex("00200008000112345e12a443"));

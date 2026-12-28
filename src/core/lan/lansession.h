@@ -20,6 +20,7 @@ public:
     void cancel();
     State state() const;
     QString code() const;
+    QString error() const;
     quint16 port() const;
     QStringList localEndpoints() const;
     std::unique_ptr<TransferStateMachine> takeTransfer();

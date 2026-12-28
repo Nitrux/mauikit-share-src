@@ -12,7 +12,8 @@ class StorageSession : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(bool enabled READ enabled NOTIFY enabledChanged)
-    Q_PROPERTY(QString deviceId READ deviceId CONSTANT)
+    Q_PROPERTY(QString deviceId READ deviceId NOTIFY deviceIdChanged)
+    Q_PROPERTY(QString startupError READ startupError NOTIFY startupErrorChanged)
     Q_PROPERTY(int port READ port NOTIFY enabledChanged)
     Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)
 
@@ -21,6 +22,8 @@ public:
     ~StorageSession() override;
     bool enabled() const;
     QString deviceId() const;
+    QString startupError() const;
+    Q_INVOKABLE bool retryIdentity();
     int port() const;
     QVariantList devices() const;
 
@@ -45,6 +48,8 @@ public:
     Q_INVOKABLE int remove(const QString &id, const QString &alias, const QString &path);
 
 Q_SIGNALS:
+    void deviceIdChanged();
+    void startupErrorChanged();
     void enabledChanged();
     void devicesChanged();
     void requestFinished(int requestId, QVariantMap result);

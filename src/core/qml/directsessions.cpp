@@ -28,7 +28,7 @@ public:
         lan = std::make_unique<LanSession>();
         if (reverse) {
             if (!lan->listenReturn(code, port))
-                return stop(u"failed"_s, u"invalid_lan_request"_s);
+                return stop(u"failed"_s, lan->error().isEmpty() ? u"invalid_lan_request"_s : lan->error());
             announced = lan->code();
             pairingClock.start();
             remaining = pairingTimeout;
@@ -248,7 +248,8 @@ private:
         }
         lan->step();
         if (lan->state() == State::Failed || lan->state() == State::Collision)
-            return stop(u"failed"_s, lan->state() == State::Collision ? u"room_collision"_s : u"lan_failed"_s);
+            return stop(u"failed"_s, lan->state() == State::Collision ? u"room_collision"_s
+                : lan->error().isEmpty() ? u"lan_failed"_s : lan->error());
         if ((sender || reverse) && lan->state() == State::Listening) {
             if (announced.isEmpty()) {
                 announce(lan->code(), lan->localEndpoints());

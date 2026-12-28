@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>MauiKit Storage Sharing</short>
+  <description>Discover authorized devices and access shared folders on the local network.</description>
+  <port protocol="udp" port="40823"/>
+  <port protocol="tcp" port="40834-40843"/>
+</service>

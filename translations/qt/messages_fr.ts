@@ -4,6 +4,26 @@
 <context>
     <name>DirectSendView</name>
     <message>
+        <source>No Fling port is available. Close another transfer and try again.</source>
+        <translation>Aucun port disponible pour Fling. Terminez un autre transfert et réessayez.</translation>
+    </message>
+    <message>
+        <source>Discovery is unavailable. Enter the address and port manually.</source>
+        <translation>Détection indisponible. Saisissez manuellement l’adresse et le port.</translation>
+    </message>
+    <message>
+        <source>Sender not found. Check the code or enter the address and port.</source>
+        <translation>Expéditeur introuvable. Vérifiez le code ou saisissez l’adresse et le port.</translation>
+    </message>
+    <message>
+        <source>Connection refused. Check the address and port.</source>
+        <translation>Connexion refusée. Vérifiez l’adresse et le port.</translation>
+    </message>
+    <message>
+        <source>Connection timed out. Check the network and firewall.</source>
+        <translation>Délai de connexion dépassé. Vérifiez le réseau et le pare-feu.</translation>
+    </message>
+    <message>
         <source>Receive with Fling</source>
         <translation>Recevoir avec Fling</translation>
     </message>

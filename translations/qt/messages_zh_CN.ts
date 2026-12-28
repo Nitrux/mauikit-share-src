@@ -4,6 +4,26 @@
 <context>
     <name>DirectSendView</name>
     <message>
+        <source>No Fling port is available. Close another transfer and try again.</source>
+        <translation>没有可用的 Fling 端口。请结束另一个传输后重试。</translation>
+    </message>
+    <message>
+        <source>Discovery is unavailable. Enter the address and port manually.</source>
+        <translation>无法自动发现设备。请手动输入地址和端口。</translation>
+    </message>
+    <message>
+        <source>Sender not found. Check the code or enter the address and port.</source>
+        <translation>未找到发送方。请检查配对码或输入地址和端口。</translation>
+    </message>
+    <message>
+        <source>Connection refused. Check the address and port.</source>
+        <translation>连接被拒绝。请检查地址和端口。</translation>
+    </message>
+    <message>
+        <source>Connection timed out. Check the network and firewall.</source>
+        <translation>连接超时。请检查网络和防火墙。</translation>
+    </message>
+    <message>
         <source>Receive with Fling</source>
         <translation>使用 Fling 接收</translation>
     </message>

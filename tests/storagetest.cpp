@@ -1,6 +1,8 @@
 #include <storagesession.h>
 #include <filesystem_p.h>
 #include <QStandardPaths>
+#include <QLockFile>
+#include <QTcpServer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QSignalSpy>
@@ -97,12 +99,69 @@ private slots:
         QVERIFY(QFile::setPermissions(identity, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup));
         {
             StorageSession blocked;
+            QCOMPARE(blocked.startupError(), u"identity"_s);
             QVERIFY(blocked.deviceId().isEmpty());
             QVERIFY(!blocked.start(0, 0));
         }
         QVERIFY(QFile::setPermissions(identity, QFile::ReadOwner | QFile::WriteOwner));
         StorageSession restored;
         QVERIFY(restored.deviceId() == original);
+    }
+
+    void existingQtLock()
+    {
+        QCoreApplication::setApplicationName(u"storage-qt-lock"_s);
+        const auto dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+            + u"/mauikit-share-storage"_s;
+        QVERIFY(QDir().mkpath(dir));
+        QLockFile legacy(dir + u"/session.lock"_s);
+        QVERIFY(legacy.tryLock());
+        StorageSession blocked;
+        QVERIFY(blocked.deviceId().isEmpty());
+        QCOMPARE(blocked.startupError(), u"busy"_s);
+        legacy.unlock();
+        QVERIFY(blocked.retryIdentity());
+        QCOMPARE(blocked.deviceId().size(), 64);
+    }
+
+    void lockRecovery()
+    {
+        QCoreApplication::setApplicationName(u"storage-lock"_s);
+        QString id;
+        {
+            StorageSession original;
+            id = original.deviceId();
+            QCOMPARE(id.size(), 64);
+        }
+        const auto path = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+            + u"/mauikit-share-storage/session.lock"_s;
+        QFile stale(path);
+        QVERIFY(stale.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(stale.write("28003\nindex\nb650m\n") > 0);
+        stale.close();
+        auto first = std::make_unique<StorageSession>();
+        QCOMPARE(first->deviceId(), id);
+        StorageSession second;
+        QCOMPARE(second.startupError(), u"busy"_s);
+        QVERIFY(!second.retryIdentity());
+        QVERIFY(second.deviceId().isEmpty());
+        QSignalSpy changed(&second, &StorageSession::deviceIdChanged);
+        first.reset();
+        QTRY_COMPARE_WITH_TIMEOUT(second.deviceId(), id, 5000);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(second.startupError().isEmpty());
+        QVERIFY(second.start(0, 0));
+        QVERIFY(second.port() >= 40834 && second.port() <= 40843);
+        second.stop();
+        QTcpServer occupied;
+        QVERIFY(occupied.listen(QHostAddress::Any));
+        QVERIFY(!second.start(occupied.serverPort(), 0));
+        QCOMPARE(second.startupError(), u"listen"_s);
+        const auto requested = occupied.serverPort();
+        occupied.close();
+        QVERIFY(second.start(requested, 0));
+        QCOMPARE(second.port(), int(requested));
+        QVERIFY(second.startupError().isEmpty());
     }
 
     void requestTypes()
