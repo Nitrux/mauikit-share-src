@@ -7,6 +7,7 @@
 #include <protocol/protocol.h>
 #include <transport/tcptransport.h>
 #include <transport/udp_p.h>
+#include <QDir>
 #include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -442,6 +443,8 @@ private slots:
         QCOMPARE(punch.data(), QByteArray("FL1P"));
         peer.writeDatagram(punch.makeReply("FL1R"));
         QVERIFY(until([&] { path.step(); return path.connected(); }));
+        QVERIFY(next());
+        QCOMPARE(peer.receiveDatagram().data(), QByteArray("FL1W"));
         auto stream = path.transport();
         QByteArray frame(3004, 'f');
         qToBigEndian<quint32>(3000, frame.data());
@@ -466,6 +469,48 @@ private slots:
         QVERIFY(until([&] { path.step(); result = stream->readFrame(); return !result.isEmpty(); }));
         QCOMPARE(result, frame);
         QVERIFY(stream->readFrame().isEmpty());
+
+        // Negotiate pipelining after exercising a legacy single-frame peer.
+        QVERIFY(until([&] {
+            path.step();
+            while (peer.hasPendingDatagrams())
+                peer.receiveDatagram();
+            return !path.pending();
+        }));
+        peer.writeDatagram(punch.makeReply("FL1W"));
+        const auto small = MauiKit::Share::frame(Stream::Ciphertext, QByteArray(32, 'a'));
+        QVERIFY(stream->writeFrame(small));
+        QVERIFY(until([&] { path.step(); return stream->writable(); }));
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(stream->writeFrame(small));
+        QVERIFY(!stream->writable());
+        QList<QByteArray> burst;
+        for (int i = 0; i < 4; ++i) {
+            QVERIFY(next());
+            const auto packet = peer.receiveDatagram().data();
+            QCOMPARE(packet.first(4), QByteArray("FL1D"));
+            QCOMPARE(qFromBigEndian<quint32>(packet.constData() + 4), quint32(i + 2));
+            burst.append(packet);
+            if (i)
+                peer.writeDatagram(punch.makeReply("FL1A" + packet.mid(4, 6)));
+        }
+        QVERIFY(next());
+        QCOMPARE(peer.receiveDatagram().data(), burst.first());
+        peer.writeDatagram(punch.makeReply("FL1A" + burst.first().mid(4, 6)));
+        QVERIFY(until([&] { path.step(); return !path.pending(); }));
+
+        for (int i : {3, 2, 1, 1}) {
+            burst[i].back() = char('a' + i);
+            peer.writeDatagram(punch.makeReply(burst[i]));
+        }
+        QVERIFY(next());
+        QVERIFY(stream->readFrame().isEmpty());
+        peer.writeDatagram(punch.makeReply(burst.first()));
+        for (int i = 0; i < 4; ++i) {
+            QVERIFY(until([&] { path.step(); result = stream->readFrame(); return !result.isEmpty(); }));
+            QCOMPARE(result, burst[i].mid(14));
+        }
+        QVERIFY(stream->readFrame().isEmpty());
     }
 
     void returnValidation()
@@ -488,6 +533,8 @@ private slots:
         QTest::newRow("wrong-code") << 2;
         QTest::newRow("manual-ipv6") << 3;
         QTest::newRow("udp-hole-punch") << 4;
+        QTest::newRow("udp-cancel-sender") << 5;
+        QTest::newRow("udp-cancel-receiver") << 6;
     }
 
     void connection()
@@ -505,7 +552,7 @@ private slots:
         LanSession receiver(discovery);
         QUdpSocket probe;
         UdpPath a, b;
-        if (kind == 4) {
+        if (kind >= 4) {
             // Answer STUN locally. No external DNS, traffic or router configuration.
             QVERIFY(probe.bind(QHostAddress(QHostAddress::LocalHost), 0));
             for (auto *path : {&a, &b}) {
@@ -576,8 +623,17 @@ private slots:
             rx->step();
             if (rx->state() == State::Offered)
                 rx->accept(dest.path());
+            if (kind >= 5) {
+                if (tx->state() == State::Sending && tx->transferred() && rx->state() == State::Receiving)
+                    (kind == 5 ? tx : rx)->cancel();
+                return tx->state() == State::Cancelled && rx->state() == State::Cancelled;
+            }
             return rx->state() == State::Finished && tx->state() == State::Finished;
         }));
+        if (kind >= 5) {
+            QVERIFY(QDir(dest.path()).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot));
+            return;
+        }
         QFile output(dest.filePath(u"payload"_s));
         QVERIFY(output.open(QIODevice::ReadOnly));
         QVERIFY(output.readAll() == bytes);
@@ -642,6 +698,17 @@ private slots:
         }));
         QVERIFY(first == full);
         QVERIFY(second == tail);
+
+        // Queue several full frames without waiting for a socket flush.
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(transport->writeFrame(full));
+        QVERIFY(!transport->writable());
+        QByteArray burst;
+        QVERIFY(until([&] {
+            burst += client.readAll();
+            return transport->writable() && burst.size() == 4 * full.size();
+        }));
+        QCOMPARE(burst, full.repeated(4));
 
         client.write(QByteArray::fromHex("ffffffff"));
         QVERIFY(until([&] {

@@ -114,6 +114,7 @@ struct LanSession::Private {
     };
     Server server;
     std::unique_ptr<QTcpSocket> peer;
+    QTcpSocket *transferSocket = nullptr; // Owned by the transport after the handshake.
     Endpoint datagrams;
     bool reverse = false;
     std::unique_ptr<PakeSession> pake;
@@ -261,6 +262,7 @@ struct LanSession::Private {
         if (authenticated) {
             if (datagrams ? !datagrams->writable() : peer->bytesToWrite() != 0)
                 return;
+            transferSocket = peer.get();
             auto transport = datagrams ? std::move(datagrams) : tcpTransport(std::move(peer));
             transfer = std::make_unique<TransferStateMachine>(role, std::move(transport), pake->takeChannel());
             pake.reset();
@@ -502,6 +504,11 @@ void LanSession::cancel()
 {
     if (d->phase != State::Taken && d->phase != State::Failed && d->phase != State::Collision)
         d->stop(State::Cancelled);
+}
+
+QTcpSocket *LanSession::transferSocket() const
+{
+    return d->phase == State::Ready ? d->transferSocket : nullptr;
 }
 
 std::unique_ptr<TransferStateMachine> LanSession::takeTransfer()

@@ -9,18 +9,20 @@ namespace MauiKit::Share {
 namespace {
 class TcpTransport final : public ITransport
 {
+    static constexpr qint64 BufferLimit = 4 * (MaxCiphertext + 4);
     std::unique_ptr<QTcpSocket> socket;
     QByteArray incoming;
 public:
     explicit TcpTransport(std::unique_ptr<QTcpSocket> connection) : socket(std::move(connection))
     {
-        socket->setReadBufferSize(64 * 1024);
+        socket->setReadBufferSize(BufferLimit);
     }
     ~TcpTransport() override { close(); }
 
     bool writable() const override
     {
-        return socket && socket->state() == QAbstractSocket::ConnectedState && !socket->bytesToWrite();
+        return socket && socket->state() == QAbstractSocket::ConnectedState
+            && socket->bytesToWrite() <= BufferLimit - (MaxCiphertext + 4);
     }
 
     bool writeFrame(QByteArray frame) override

@@ -2,6 +2,8 @@
 
 #include <session/transferstatemachine.h>
 
+class QTcpSocket;
+
 namespace MauiKit::Share {
 // Drive step() from the Qt event loop until ready or terminal.
 class LanSession final
@@ -26,6 +28,8 @@ public:
     std::unique_ptr<TransferStateMachine> takeTransfer();
 
 private:
+    friend class SessionWorker;
+    QTcpSocket *transferSocket() const;
     struct Private;
     std::unique_ptr<Private> d;
 };

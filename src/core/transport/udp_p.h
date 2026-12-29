@@ -3,6 +3,8 @@
 #include "transport.h"
 #include <QHostAddress>
 
+class QUdpSocket;
+
 namespace MauiKit::Share {
 // One IPv4 socket for STUN, simultaneous opening and ordered frame delivery.
 // The session worker drives step() even while waiting for user confirmation.
@@ -17,6 +19,8 @@ public:
     bool connected() const;
     bool failed() const;
     bool pending() const;
+    QUdpSocket *socket() const;
+    qint64 roundTripMs() const;
     void step();
     Endpoint transport();
 

@@ -4,12 +4,23 @@
 #include <lan/portmapping_p.h>
 #include <transport/udp_p.h>
 #include <QElapsedTimer>
+#include <QLoggingCategory>
+#include <QPointer>
+#include <QTcpSocket>
+#include <QUdpSocket>
+#ifdef Q_OS_LINUX
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#endif
 #include <QTimer>
 #include <utility>
 
 namespace MauiKit::Share {
 using namespace Qt::StringLiterals;
 using Phase = TransferStateMachine::State;
+
+Q_LOGGING_CATEGORY(transferLog, "mauikit.share.transfer", QtWarningMsg)
 
 class SessionWorker final : public QObject
 {
@@ -112,8 +123,12 @@ public:
 
     void cancel()
     {
-        if (!ended)
-            stop(u"cancelled"_s);
+        if (ended || cancelling.isValid() || drain.isValid())
+            return;
+        if (!transfer)
+            return stop(u"cancelled"_s);
+        cancelling.start();
+        scheduleAdvance();
     }
 
     void confirmSend()
@@ -123,6 +138,8 @@ public:
         if (!transfer->offer(sources, target))
             return stop(u"failed"_s, u"offer_failed"_s);
         total = transfer->manifest().value(u"total_bytes"_s).toInteger();
+        // Offering files changes the total even when the byte counter is still zero.
+        last = -1;
         update();
     }
 
@@ -158,7 +175,7 @@ private:
     QHostAddress peerAddress;
     quint16 peerPort = 0;
     bool udpAnnounced = false, usingUdp = false;
-    QElapsedTimer drain;
+    QElapsedTimer drain, cancelling;
     std::unique_ptr<TransferStateMachine> transfer;
     QElapsedTimer pairingClock;
     int remaining = 0;
@@ -218,17 +235,93 @@ private:
         Q_EMIT available(pairing, addresses);
     }
 
+    QPointer<QTcpSocket> tcp;
+    QElapsedTimer sample;
+    qint64 sampleBytes = 0;
+    bool scheduled = false;
+
+    void reportThroughput()
+    {
+        if (!transferLog().isDebugEnabled())
+            return;
+        const auto bytes = transfer->transferred();
+        if (!sample.isValid()) {
+            sample.start();
+            sampleBytes = bytes;
+            return;
+        }
+        const auto elapsed = sample.elapsed();
+        if (elapsed < 1000)
+            return;
+        qint64 rtt = udp ? udp->roundTripMs() : -1;
+#ifdef Q_OS_LINUX
+        if (tcp) {
+            tcp_info info{};
+            socklen_t length = sizeof info;
+            if (getsockopt(int(tcp->socketDescriptor()), IPPROTO_TCP, TCP_INFO, &info, &length) == 0)
+                rtt = info.tcpi_rtt / 1000;
+        }
+#endif
+        qCDebug(transferLog) << (udp ? "UDP" : "TCP") << (sender ? "send" : "receive")
+                             << (bytes - sampleBytes) / (1000.0 * elapsed) << "MB/s RTT(ms)" << rtt;
+        sample.restart();
+        sampleBytes = bytes;
+    }
+
+    // Coalesce socket notifications and never destroy a socket inside its signal.
+    void scheduleAdvance()
+    {
+        if (scheduled || ended)
+            return;
+        scheduled = true;
+        QTimer::singleShot(0, this, [this] {
+            scheduled = false;
+            advance();
+        });
+    }
+
     void advance()
     {
-        if (udp)
+        if (ended)
+            return;
+        if (udp) {
             udp->step();
+            if (!udp->failed() && udp->socket()->hasPendingDatagrams())
+                scheduleAdvance();
+        }
+        if (cancelling.isValid()) {
+            // Stop producing chunks. Queue the encrypted abort in order, then
+            // keep the worker alive for TCP flushing or UDP acknowledgement.
+            if (cancelling.elapsed() >= 5000)
+                return stop(u"cancelled"_s);
+            if (transfer->state() != Phase::Cancelled) {
+                if (!transfer->canSendCancellation()) {
+                    if (udp ? udp->failed() : !tcp || tcp->state() != QAbstractSocket::ConnectedState)
+                        stop(u"cancelled"_s);
+                    return;
+                }
+                transfer->cancel();
+            }
+            if (udp ? !udp->pending() || udp->failed() : !tcp || !tcp->bytesToWrite())
+                stop(u"cancelled"_s);
+            return;
+        }
         if (drain.isValid()) {
             if (drain.elapsed() > 4000 || (!udp->pending() && drain.elapsed() > 800))
                 stop(previous == Phase::Finished ? u"finished"_s : u"rejected"_s);
             return;
         }
         if (transfer) {
-            transfer->step();
+            // Bound work per turn so cancellation and timers remain responsive.
+            for (int n = 0; n < 4; ++n) {
+                const auto phase = transfer->state();
+                if (!transfer->step() || transfer->state() != phase)
+                    break;
+                if (n == 3)
+                    scheduleAdvance();
+            }
+            if (transfer->state() == Phase::Sending || transfer->state() == Phase::Receiving)
+                reportThroughput();
             update();
             return;
         }
@@ -312,13 +405,23 @@ private:
                     Q_EMIT invitation(link);
             }
         }
+        tcp = lan->transferSocket();
         transfer = lan->takeTransfer();
         if (!transfer)
             return;
         lan.reset();
         if (!usingUdp)
             udp.reset();
-        timer->setInterval(2);
+        if (tcp) {
+            connect(tcp.data(), &QTcpSocket::readyRead, this, &SessionWorker::scheduleAdvance);
+            connect(tcp.data(), &QTcpSocket::bytesWritten, this, &SessionWorker::scheduleAdvance);
+            connect(tcp.data(), &QTcpSocket::disconnected, this, &SessionWorker::scheduleAdvance);
+        } else if (udp) {
+            connect(udp->socket(), &QUdpSocket::readyRead, this, &SessionWorker::scheduleAdvance);
+        }
+        // Keep a fallback for timeouts, UDP retries and partially buffered reads.
+        timer->setInterval(udp ? 10 : 50);
+        scheduleAdvance();
         if (sender) {
             announce({}, {});
             if (requireConfirmation)
@@ -335,6 +438,8 @@ private:
         const auto phase = transfer->state();
         const bool changed = previous != phase;
         previous = phase;
+        if (changed && (phase == Phase::Sending || phase == Phase::Receiving))
+            scheduleAdvance();
         if (phase == Phase::Offered && changed)
             total = transfer->manifest().value(u"total_bytes"_s).toInteger();
         if (last != transfer->transferred() || (phase == Phase::Offered && changed)) {

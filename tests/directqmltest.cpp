@@ -1,3 +1,4 @@
+#include <QDir>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QSignalSpy>
@@ -79,8 +80,17 @@ private slots:
         QVERIFY(sender->property("localEndpoints").toStringList().isEmpty());
     }
 
+    void importAndTransfer_data()
+    {
+        QTest::addColumn<int>("cancelSide");
+        QTest::newRow("complete") << 0;
+        QTest::newRow("cancel-sender") << 1;
+        QTest::newRow("cancel-recipient") << 2;
+    }
+
     void importAndTransfer()
     {
+        QFETCH(int, cancelSide);
         QQmlEngine engine;
         QQmlComponent senderComponent(&engine), receiverComponent(&engine);
         senderComponent.setData(R"(
@@ -89,6 +99,15 @@ private slots:
             SendSession {
                 localOnly: true
                 requireConfirmation: true
+                property bool cancelAtStart: false
+                property double initialTotal: -1
+                onStateChanged: {
+                    if (state === "sending") {
+                        initialTotal = totalBytes
+                        if (cancelAtStart)
+                            cancel()
+                    }
+                }
                 targetApp: "test-app"
                 function begin() { start() }
             }
@@ -99,6 +118,15 @@ private slots:
             ReceiveSession {
                 localOnly: true
                 property url destination
+                property bool cancelAtStart: false
+                property double initialTotal: -1
+                onStateChanged: {
+                    if (state === "receiving") {
+                        initialTotal = totalBytes
+                        if (cancelAtStart)
+                            cancel()
+                    }
+                }
                 onOfferReceived: function(manifest) { accept(destination) }
             }
         )", QUrl());
@@ -119,7 +147,17 @@ private slots:
         const auto port = reservation.serverPort();
         reservation.close();
         QVERIFY(sender->setProperty("lanPort", int(port)));
-        QVERIFY(sender->setProperty("files", QVariant::fromValue(QList<QUrl>{QUrl::fromLocalFile(file.fileName())})));
+        QList<QUrl> files{QUrl::fromLocalFile(file.fileName())};
+        const qint64 extraSize = 16 * 1024 * 1024;
+        if (cancelSide) {
+            QFile extra(src.filePath(QStringLiteral("extra")));
+            QVERIFY(extra.open(QIODevice::WriteOnly));
+            QVERIFY(extra.resize(extraSize));
+            extra.close();
+            files.append(QUrl::fromLocalFile(extra.fileName()));
+            QVERIFY((cancelSide == 1 ? sender : receiver)->setProperty("cancelAtStart", true));
+        }
+        QVERIFY(sender->setProperty("files", QVariant::fromValue(files)));
         QVERIFY(receiver->setProperty("manualPeerAddress", QStringLiteral("127.0.0.1:%1").arg(port)));
         QVERIFY(receiver->setProperty("destination", QUrl::fromLocalFile(dest.path())));
 
@@ -135,6 +173,16 @@ private slots:
         QTRY_COMPARE(receiver->property("state").toString(), QStringLiteral("awaiting_offer"));
         QCOMPARE(sender->property("bytesSent").toLongLong(), 0);
         QVERIFY(QMetaObject::invokeMethod(sender.get(), "confirmSend"));
+        if (cancelSide) {
+            QTRY_COMPARE_WITH_TIMEOUT(sender->property("state").toString(), QStringLiteral("cancelled"), 10000);
+            QTRY_COMPARE_WITH_TIMEOUT(receiver->property("state").toString(), QStringLiteral("cancelled"), 10000);
+            QCOMPARE(sender->property("initialTotal").toLongLong(), bytes.size() + extraSize);
+            QCOMPARE(receiver->property("initialTotal").toLongLong(), bytes.size() + extraSize);
+            QCOMPARE(sent.count(), 0);
+            QCOMPARE(received.count(), 0);
+            QVERIFY(QDir(dest.path()).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot));
+            return;
+        }
         const auto stopped = [](const QObject *session) {
             const auto state = session->property("state").toString();
             return state == u"failed" || state == u"cancelled" || state == u"rejected";

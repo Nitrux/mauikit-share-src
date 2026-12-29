@@ -28,6 +28,8 @@ public:
     QStringList receivedPaths() const;
 
 private:
+    friend class SessionWorker;
+    bool canSendCancellation() const;
     struct Private;
     std::unique_ptr<Private> d;
 };

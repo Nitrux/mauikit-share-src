@@ -369,6 +369,11 @@ bool TransferStateMachine::reject(const QString &reason)
     return true;
 }
 
+bool TransferStateMachine::canSendCancellation() const
+{
+    return d->channel && d->transport->writable();
+}
+
 void TransferStateMachine::cancel()
 {
     if (!d->channel)

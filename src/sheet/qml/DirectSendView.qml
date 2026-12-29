@@ -75,7 +75,7 @@ Maui.InfoDialog {
         const count = incoming ? transfer.manifest.items.length : transfer.files.length
         const source = count === 1
             ? (incoming ? transfer.manifest.items[0].path : decodeURIComponent(transfer.files[0].toString().split("/").pop()))
-            : qsTr("%n items · %1 bytes", "", count).arg(transfer.totalBytes)
+            : qsTranslate("ShareSheet", "%n item(s)", "", count) + " · " + Maui.Handy.formatSize(transfer.totalBytes)
         const id = operations.trackTransfer(transfer, heading, source, count, transfer.totalBytes)
         if (!id)
             return
