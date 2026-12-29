@@ -10,6 +10,7 @@ Maui.InfoDialog {
 
     required property var registry
     required property var openFolder
+    property var transferOperations: null
     property bool localOnly: false
     property Component localNetworkNotice
     property Component internetNetworkNotice
@@ -60,6 +61,52 @@ Maui.InfoDialog {
         }
     }
 
+    // The session remains parented to this persistent view, independently of
+    // the foreground request. Capture everything a later request could replace.
+    function backgroundTransfer(transfer) {
+        const operations = transferOperations
+        if (!operations || session !== transfer || !visible)
+            return
+
+        const incoming = receiving
+        const folder = destination.folder
+        const host = view.contentItem.Window.window
+        const heading = view.title
+        const count = incoming ? transfer.manifest.items.length : transfer.files.length
+        const source = count === 1
+            ? (incoming ? transfer.manifest.items[0].path : decodeURIComponent(transfer.files[0].toString().split("/").pop()))
+            : qsTr("%n items · %1 bytes", "", count).arg(transfer.totalBytes)
+        const id = operations.trackTransfer(transfer, heading, source, count, transfer.totalBytes)
+        if (!id)
+            return
+
+        function progress(bytes, total) {
+            operations.updateTransfer(id, bytes, total)
+        }
+        function complete() {
+            operations.finishTransfer(id, true, "")
+            if (host && typeof host.notify === "function") {
+                const actions = incoming ? [view.openFolderAction.createObject(null, { folder })] : []
+                host.notify("emblem-default", heading, qsTr("Transfer complete."), actions)
+            }
+            transfer.destroy()
+        }
+        function stateChanged() {
+            if (!["failed", "cancelled", "rejected"].includes(transfer.state))
+                return
+            const error = transfer.state === "failed" ? qsTr("Transfer failed.")
+                : transfer.state === "rejected" ? qsTr("Transfer declined.") : ""
+            operations.finishTransfer(id, false, error)
+            transfer.destroy()
+        }
+        transfer.progress.connect(progress)
+        transfer.finished.connect(complete)
+        transfer.stateChanged.connect(stateChanged)
+        progress(incoming ? transfer.bytesReceived : transfer.bytesSent, transfer.totalBytes)
+        session = null
+        close()
+    }
+
     function resetSession() {
         returnLink = ""
         returnInput.clear()
@@ -106,6 +153,8 @@ Maui.InfoDialog {
             }
 
             onStateChanged: {
+                if (state === "sending" || state === "awaiting_done")
+                    view.backgroundTransfer(sending)
                 if (state === "waiting" && view.internet)
                     testDirectConnection()
             }
@@ -126,8 +175,11 @@ Maui.InfoDialog {
                 invitationStatus = "copied"
             }
             localOnly: view.localOnly
-            onFinished: view.registry.completed()
-            onFailed: reason => view.registry.failed(reason)
+            onFinished: if (view.session === sending) view.registry.completed()
+            onFailed: reason => {
+                if (view.session === sending)
+                    view.registry.failed(reason)
+            }
         }
     }
 
@@ -147,6 +199,7 @@ Maui.InfoDialog {
     readonly property Component receiver: Component {
         Direct.ReceiveSession {
             id: attempt
+            onStateChanged: if (state === "receiving") view.backgroundTransfer(attempt)
             stunServers: view.discoveryServers
             localOnly: view.localOnly
             onFailed: reason => {
