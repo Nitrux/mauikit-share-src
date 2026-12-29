@@ -4,6 +4,46 @@
 <context>
     <name>DirectSendView</name>
     <message>
+        <source>Local Network</source>
+        <translation>局域网</translation>
+    </message>
+    <message>
+        <source>Internet</source>
+        <translation>互联网</translation>
+    </message>
+    <message>
+        <source>Only accept invitations from someone you trust.</source>
+        <translation>仅接受来自可信任人员的邀请。</translation>
+    </message>
+    <message>
+        <source>Paste a Fling invitation</source>
+        <translation>粘贴 Fling 邀请</translation>
+    </message>
+    <message>
+        <source>Pairing code</source>
+        <translation>配对码</translation>
+    </message>
+    <message>
+        <source>Only share this invitation with someone you trust.</source>
+        <translation>仅与信任的人分享此邀请。</translation>
+    </message>
+    <message>
+        <source>No public address found. Try a reverse connection.</source>
+        <translation>未找到公网地址。请尝试反向连接。</translation>
+    </message>
+    <message>
+        <source>Reverse connection</source>
+        <translation>反向连接</translation>
+    </message>
+    <message>
+        <source>Paste the recipient’s return invitation.</source>
+        <translation>粘贴接收方的返回邀请。</translation>
+    </message>
+    <message>
+        <source>Enter the sender’s address and port.</source>
+        <translation>请输入发送方的地址和端口。</translation>
+    </message>
+    <message>
         <source>No Fling port is available. Close another transfer and try again.</source>
         <translation>没有可用的 Fling 端口。请结束另一个传输后重试。</translation>
     </message>

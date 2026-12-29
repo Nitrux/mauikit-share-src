@@ -4,6 +4,46 @@
 <context>
     <name>DirectSendView</name>
     <message>
+        <source>Local Network</source>
+        <translation>Réseau local</translation>
+    </message>
+    <message>
+        <source>Internet</source>
+        <translation>Internet</translation>
+    </message>
+    <message>
+        <source>Only accept invitations from someone you trust.</source>
+        <translation>Acceptez uniquement les invitations de personnes de confiance.</translation>
+    </message>
+    <message>
+        <source>Paste a Fling invitation</source>
+        <translation>Collez une invitation Fling</translation>
+    </message>
+    <message>
+        <source>Pairing code</source>
+        <translation>Code d’appairage</translation>
+    </message>
+    <message>
+        <source>Only share this invitation with someone you trust.</source>
+        <translation>Ne partagez cette invitation qu’avec des personnes de confiance.</translation>
+    </message>
+    <message>
+        <source>No public address found. Try a reverse connection.</source>
+        <translation>Aucune adresse publique trouvée. Essayez une connexion inversée.</translation>
+    </message>
+    <message>
+        <source>Reverse connection</source>
+        <translation>Connexion inversée</translation>
+    </message>
+    <message>
+        <source>Paste the recipient’s return invitation.</source>
+        <translation>Collez l’invitation de retour du destinataire.</translation>
+    </message>
+    <message>
+        <source>Enter the sender’s address and port.</source>
+        <translation>Saisissez l’adresse et le port de l’expéditeur.</translation>
+    </message>
+    <message>
         <source>No Fling port is available. Close another transfer and try again.</source>
         <translation>Aucun port disponible pour Fling. Terminez un autre transfert et réessayez.</translation>
     </message>
