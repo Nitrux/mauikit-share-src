@@ -70,8 +70,8 @@ public:
         const auto prefix = sender ? u"fling-udp://"_s : u"fling-reply://"_s;
         if (!text.startsWith(prefix))
             return Q_EMIT returnFailed();
-        const auto parsed = Invitation::parse(u"fling://"_s + text.sliced(prefix.size()));
-        if (!parsed || parsed->code != announced || parsed->endpoints.size() != 1)
+        const auto parsed = Invitation::open(prefix, announced, text);
+        if (!parsed || parsed->endpoints.size() != 1)
             return Q_EMIT returnFailed();
         const QUrl endpoint(u"fling://"_s + parsed->endpoints.first());
         const QHostAddress ip(endpoint.host());
@@ -246,7 +246,8 @@ private:
             if (udp->failed() && udpAnnounced)
                 return stop(u"failed"_s, u"return_failed"_s);
             if (!udpAnnounced && (udp->failed() || !udp->address().isEmpty())) {
-                const auto text = udp->failed() ? QString{} : Invitation::create(announced, {udp->address()});
+                const auto text = udp->failed() ? QString{} : Invitation::seal(
+                    sender ? u"fling-reply://"_s : u"fling-udp://"_s, announced, {udp->address()});
                 if (text.isEmpty()) {
                     if (!discoverNext())
                         return stop(u"failed"_s, u"return_stun_failed"_s);
@@ -256,7 +257,7 @@ private:
                     return stop(u"failed"_s, u"return_failed"_s);
                 udpAnnounced = true;
                 Q_EMIT internetListener(udp->localPort(), u"udp"_s, u"ipv4"_s, remaining);
-                Q_EMIT returnReady((sender ? u"fling-reply://"_s : u"fling-udp://"_s) + text.sliced(8));
+                Q_EMIT returnReady(text);
             }
             if (udp->connected()) {
                 if (!lan->useDatagrams(udp->transport()))
@@ -301,10 +302,14 @@ private:
                             return stop(u"failed"_s, u"return_stun_failed"_s);
                         return;
                     }
-                    Q_EMIT returnReady(u"fling-return://"_s + text.sliced(8));
-                } else {
-                    Q_EMIT invitation(text);
                 }
+                const auto link = Invitation::seal(reverse ? u"fling-return://"_s : u"fling://"_s, announced, candidates);
+                if (reverse && link.isEmpty())
+                    return stop(u"failed"_s, u"return_failed"_s);
+                if (reverse)
+                    Q_EMIT returnReady(link);
+                else
+                    Q_EMIT invitation(link);
             }
         }
         transfer = lan->takeTransfer();
@@ -516,7 +521,7 @@ void ReceiveSession::startReturn(const QString &server)
 
 void ReceiveSession::launchReceiver(bool reverse, const QString &server)
 {
-    const bool internet = reverse || code.startsWith(u"fling://");
+    const bool internet = reverse || code.startsWith(u"fling://") || manualPeerAddress.startsWith(u"fling://");
     if (internet && localOnly)
         return fail(u"invalid_lan_request"_s);
     if (!begin(internet))

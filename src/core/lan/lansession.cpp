@@ -361,7 +361,14 @@ bool LanSession::join(const QString &code, const QString &manualEndpoint)
     if (d->phase != State::Idle)
         return false;
     QString pairing = code;
-    if (code.startsWith(u"fling://")) {
+    if (manualEndpoint.startsWith(u"fling://")) {
+        const auto invite = Invitation::open(u"fling://"_s, code, manualEndpoint);
+        if (!invite) {
+            d->stop(State::Failed);
+            return false;
+        }
+        d->alternatives = invite->endpoints;
+    } else if (code.startsWith(u"fling://")) {
         const auto invite = Invitation::parse(code);
         if (!invite || !manualEndpoint.isEmpty()) {
             d->stop(State::Failed);
@@ -408,8 +415,8 @@ bool LanSession::connectReturn(const QString &invitation)
     const auto prefix = u"fling-return://"_s;
     if (d->phase != State::Listening || d->role != Role::Sender || !invitation.startsWith(prefix))
         return false;
-    const auto parsed = Invitation::parse(u"fling://"_s + invitation.sliced(prefix.size()));
-    if (!parsed || parsed->code != d->pairing)
+    const auto parsed = Invitation::open(prefix, d->pairing, invitation);
+    if (!parsed)
         return false;
     d->server.close();
     d->alternatives = parsed->endpoints;

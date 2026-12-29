@@ -1,6 +1,7 @@
 #include "invitation_p.h"
 #include <protocol/protocol.h>
 #include <QUrl>
+#include <sodium.h>
 
 namespace MauiKit::Share {
 using namespace Qt::StringLiterals;
@@ -91,6 +92,86 @@ std::optional<Invitation> Invitation::parse(const QString &input)
         result.endpoints.append(parts.last().split(u','));
     // Accept only the literal public IP endpoints and code our encoder would emit.
     if ((encoded ? create : canonicalInvitation)(result.code, result.endpoints) != input)
+        return {};
+    return result;
+}
+
+namespace {
+constexpr qsizetype headerSize = crypto_pwhash_SALTBYTES + crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
+constexpr qsizetype overhead = headerSize + crypto_aead_xchacha20poly1305_ietf_ABYTES;
+
+struct InvitationKey {
+    unsigned char bytes[crypto_aead_xchacha20poly1305_ietf_KEYBYTES]{};
+    ~InvitationKey() { sodium_memzero(bytes, sizeof bytes); }
+
+    bool derive(const QString &code, const unsigned char *salt)
+    {
+        auto password = code.toLatin1();
+        // Fixed v2 parameters so both peers derive the same key across libsodium versions.
+        const auto status = crypto_pwhash(bytes, sizeof bytes, password.constData(), password.size(),
+                                          salt, 2, 64 * 1024 * 1024, crypto_pwhash_ALG_ARGON2ID13);
+        sodium_memzero(password.data(), password.size());
+        return status == 0;
+    }
+};
+}
+
+// Both peers enter the pairing code separately before opening a v2 link.
+// v2 carries salt || nonce || ciphertext with the scheme and version authenticated.
+QString Invitation::seal(const QString &prefix, const QString &code, const QStringList &candidates)
+{
+    const auto normalized = normalizeCode(code, true);
+    if (!normalized)
+        return {};
+    const auto plain = canonicalInvitation(*normalized, candidates).toLatin1();
+    if (plain.isEmpty() || sodium_init() < 0)
+        return {};
+    const auto context = (prefix + u"v2/"_s).toLatin1();
+    QByteArray packet(plain.size() + overhead, Qt::Uninitialized);
+    auto *data = reinterpret_cast<unsigned char *>(packet.data());
+    randombytes_buf(data, headerSize);
+    InvitationKey key;
+    if (!key.derive(*normalized, data)
+        || crypto_aead_xchacha20poly1305_ietf_encrypt(data + headerSize, nullptr,
+            reinterpret_cast<const unsigned char *>(plain.constData()), plain.size(),
+            reinterpret_cast<const unsigned char *>(context.constData()), context.size(),
+            nullptr, data + crypto_pwhash_SALTBYTES, key.bytes) != 0)
+        return {};
+    return QString::fromLatin1(context + packet.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+}
+
+std::optional<Invitation> Invitation::open(const QString &prefix, const QString &code, const QString &input)
+{
+    const auto normalized = normalizeCode(code, true);
+    if (!normalized || !input.startsWith(prefix))
+        return {};
+    const auto context = prefix + u"v2/"_s;
+    if (!input.startsWith(context)) {
+        // Older peers sent plain or Base64-encoded invitations.
+        const auto legacy = parse(u"fling://"_s + input.sliced(prefix.size()));
+        if (!legacy || legacy->code != *normalized)
+            return {};
+        return legacy;
+    }
+    if (input.size() > context.size() + ((512 + overhead) * 4 + 2) / 3)
+        return {};
+    const auto payload = input.sliced(context.size()).toLatin1();
+    const auto packet = QByteArray::fromBase64(payload, QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
+    if (packet.size() <= overhead || packet.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals) != payload
+        || sodium_init() < 0)
+        return {};
+    const auto *data = reinterpret_cast<const unsigned char *>(packet.constData());
+    const auto aad = context.toLatin1();
+    QByteArray plain(packet.size() - overhead, Qt::Uninitialized);
+    InvitationKey key;
+    if (!key.derive(*normalized, data)
+        || crypto_aead_xchacha20poly1305_ietf_decrypt(reinterpret_cast<unsigned char *>(plain.data()), nullptr,
+            nullptr, data + headerSize, packet.size() - headerSize,
+            reinterpret_cast<const unsigned char *>(aad.constData()), aad.size(),
+            data + crypto_pwhash_SALTBYTES, key.bytes) != 0)
+        return {};
+    const auto result = parse(QString::fromLatin1(plain));
+    if (!result || result->code != *normalized)
         return {};
     return result;
 }

@@ -28,8 +28,8 @@
         <translation>Code d’appairage</translation>
     </message>
     <message>
-        <source>This invitation includes your public IP address.</source>
-        <translation>Cette invitation contient votre adresse IP publique.</translation>
+        <source>Share the code separately. The invitation includes your public IP.</source>
+        <translation>Partagez le code séparément. L’invitation contient votre IP publique.</translation>
     </message>
     <message>
         <source>Share the code, then paste the recipient’s return invitation.</source>
@@ -88,8 +88,8 @@
         <translation>Ne saisissez que des codes provenant de personnes de confiance.</translation>
     </message>
     <message>
-        <source>Pairing code or invitation</source>
-        <translation>Code d’appairage ou invitation</translation>
+        <source>Paste the invitation if provided</source>
+        <translation>Collez l’invitation si vous en avez une</translation>
     </message>
     <message>
         <source>Copy Fling invitation</source>

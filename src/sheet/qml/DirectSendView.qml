@@ -366,29 +366,10 @@ Maui.InfoDialog {
         visible: view.receiving && (!view.session || (view.exchanging && !view.returnLink))
 
         Maui.TextField {
-            id: invitationInput
-            Layout.fillWidth: true
-            visible: view.useInvitation
-            readOnly: !!view.session
-            placeholderText: qsTr("Pairing code or invitation")
-            inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
-            readonly property string value: text.trim()
-            readonly property bool invitation: value.startsWith("fling://")
-            readonly property string code: {
-                const input = value.toLowerCase().replace(/\s+/g, "-")
-                if (/^[1-9][0-9]{3}-[a-z]{3,11}-[a-z]{3,11}$/.test(input))
-                    return input
-                const parts = /^([1-9][0-9]{3})-?([a-z]{4})-?([a-z]{4})$/.exec(input)
-                return parts ? parts.slice(1).join("-") : ""
-            }
-            onAccepted: if (connectButton.enabled) connectButton.click()
-            Accessible.name: placeholderText
-        }
-
-        Maui.TextField {
             id: pairing
             Layout.fillWidth: true
-            visible: !view.useInvitation
+            Layout.columnSpan: pairingRow.columns
+            visible: !view.internet || !invitationInput.legacy
             readOnly: !!view.session
             Accessible.name: qsTr("Pairing code")
             inputMethodHints: Qt.ImhPreferLowercase | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
@@ -422,7 +403,12 @@ Maui.InfoDialog {
                     cursorPosition = Math.max(0, position)
                 }
             }
-            onAccepted: if (connectButton.visible && connectButton.enabled) connectButton.click()
+            onAccepted: {
+                if (connectButton.createInvitation)
+                    invitationInput.forceActiveFocus()
+                else if (connectButton.visible && connectButton.enabled)
+                    connectButton.click()
+            }
 
             Row {
                 id: cells
@@ -465,11 +451,26 @@ Maui.InfoDialog {
             }
         }
 
+        Maui.TextField {
+            id: invitationInput
+            Layout.fillWidth: true
+            visible: view.useInvitation
+            readOnly: !!view.session
+            placeholderText: qsTr("Paste the invitation if provided")
+            inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+            readonly property string value: text.trim()
+            readonly property bool invitation: value.startsWith("fling://")
+            readonly property bool legacy: invitation && !value.startsWith("fling://v2/")
+            onAccepted: if (connectButton.enabled) connectButton.click()
+            Accessible.name: placeholderText
+        }
+
         Button {
             id: connectButton
             Layout.fillWidth: !view.useInvitation
-            readonly property bool createInvitation: view.internet && invitationInput.code.length > 0
-            enabled: !view.session && (view.internet ? invitationInput.invitation || createInvitation
+            readonly property bool createInvitation: view.internet && !invitationInput.value
+            enabled: !view.session && (view.internet
+                ? invitationInput.legacy || (pairing.complete && (invitationInput.invitation || createInvitation))
                 : pairing.complete && (!manual.checked || endpoint.text.trim().length > 0))
             text: createInvitation ? qsTr("Create invitation") : qsTr("Connect")
             Maui.Controls.status: Maui.Controls.Positive
@@ -484,13 +485,14 @@ Maui.InfoDialog {
                 if (createInvitation) {
                     view.returnLink = ""
                     replyInput.clear()
-                    view.session = view.receiver.createObject(view, {code: invitationInput.code})
+                    view.session = view.receiver.createObject(view, {code: pairing.code})
                     view.session.startReturn()
                     return
                 }
                 view.session = view.receiver.createObject(view, {
-                    code: view.internet ? invitationInput.value : pairing.code,
-                    manualPeerAddress: manual.checked && !view.internet ? endpoint.text.trim() : ""
+                    code: view.internet && invitationInput.legacy ? invitationInput.value : pairing.code,
+                    manualPeerAddress: view.internet ? (invitationInput.legacy ? "" : invitationInput.value)
+                                                     : (manual.checked ? endpoint.text.trim() : "")
                 })
                 view.session.start()
             }
@@ -569,29 +571,14 @@ Maui.InfoDialog {
             iconSource: "emblem-warning"
             label1.text: senderPanel.expired ? qsTr("Pairing code expired") : qsTr("Share privately")
             label2.text: senderPanel.expired ? qsTr("Generate a new code to continue sharing.")
-                : view.useInvitation ? qsTr("This invitation includes your public IP address.")
+                : view.useInvitation ? qsTr("Share the code separately. The invitation includes your public IP.")
                 : qsTr("Only share this code with someone you trust.")
             label2.wrapMode: Text.Wrap
             label2.verticalAlignment: Text.AlignTop
         }
 
-        Button {
-            Layout.alignment: Qt.AlignHCenter
-            visible: view.useInvitation && !senderPanel.expired
-            enabled: senderPanel.activeCode && !view.session.preparing
-                && ["available", "copied"].includes(invitationFeedback.status)
-            icon.name: "view-links"
-            text: invitationFeedback.status === "checking" ? qsTr("Checking Internet sharing…") : qsTr("Copy Fling invitation")
-            onClicked: {
-                view.session.invitationStatus = "checking"
-                view.session.preparing = true
-                view.session.requestInvitation()
-            }
-        }
-
         Frame {
             Layout.fillWidth: true
-            visible: !view.useInvitation || senderPanel.expired
             padding: Maui.Style.contentMargins
             verticalPadding: Maui.Style.units.gridUnit
             background: Rectangle {
@@ -662,6 +649,20 @@ Maui.InfoDialog {
                 Layout.fillWidth: true
                 to: view.session && senderPanel.code ? view.session.pairingTimeout : 1
                 value: view.session && senderPanel.code ? view.session.secondsRemaining : 0
+            }
+        }
+
+        Button {
+            Layout.alignment: Qt.AlignHCenter
+            visible: view.useInvitation && !senderPanel.expired
+            enabled: senderPanel.activeCode && !view.session.preparing
+                && ["available", "copied"].includes(invitationFeedback.status)
+            icon.name: "view-links"
+            text: invitationFeedback.status === "checking" ? qsTr("Checking Internet sharing…") : qsTr("Copy Fling invitation")
+            onClicked: {
+                view.session.invitationStatus = "checking"
+                view.session.preparing = true
+                view.session.requestInvitation()
             }
         }
     }

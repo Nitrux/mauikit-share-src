@@ -28,8 +28,8 @@
         <translation>配对码</translation>
     </message>
     <message>
-        <source>This invitation includes your public IP address.</source>
-        <translation>此邀请包含你的公网 IP 地址。</translation>
+        <source>Share the code separately. The invitation includes your public IP.</source>
+        <translation>请单独分享配对码。邀请包含你的公网 IP 地址。</translation>
     </message>
     <message>
         <source>Share the code, then paste the recipient’s return invitation.</source>
@@ -88,8 +88,8 @@
         <translation>请仅输入您信任的人提供的配对码。</translation>
     </message>
     <message>
-        <source>Pairing code or invitation</source>
-        <translation>配对码或邀请</translation>
+        <source>Paste the invitation if provided</source>
+        <translation>如有邀请，请粘贴</translation>
     </message>
     <message>
         <source>Copy Fling invitation</source>

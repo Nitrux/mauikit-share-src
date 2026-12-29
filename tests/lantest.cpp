@@ -282,6 +282,41 @@ private slots:
         QVERIFY(!http.hasPendingConnections());
     }
 
+    void encryptedInvitations()
+    {
+        const QStringList endpoints{u"8.8.8.8:42310"_s};
+        const auto udp = u"fling-udp://"_s;
+        const auto reply = u"fling-reply://"_s;
+        for (const auto &prefix : {u"fling://"_s, u"fling-return://"_s, udp, reply}) {
+            const auto link = Invitation::seal(prefix, code, endpoints);
+            QVERIFY(link.startsWith(prefix + u"v2/"_s));
+            const auto parsed = Invitation::open(prefix, code.toUpper(), link);
+            QVERIFY(parsed);
+            QCOMPARE(parsed->endpoints, endpoints);
+            QCOMPARE(parsed->code, code);
+        }
+
+        const auto direct = Invitation::seal(u"fling://"_s, code, endpoints);
+        QVERIFY(!Invitation::parse(direct));
+        LanSession wrongCode;
+        QVERIFY(!wrongCode.join(u"1235-copper-lantern"_s, direct));
+
+        auto link = Invitation::seal(udp, code, endpoints);
+        QVERIFY(!link.isEmpty());
+        QVERIFY(link != Invitation::seal(udp, code, endpoints));
+        QVERIFY(!Invitation::open(udp, u"1235-copper-lantern"_s, link));
+        QVERIFY(!Invitation::open(reply, code, reply + link.sliced(udp.size())));
+        QVERIFY(!Invitation::open(udp, code, udp + u"v2/"_s + QString(800, u'A')));
+        QVERIFY(!Invitation::open(udp, code, link + u'='));
+        const auto index = link.size() - 3;
+        link[index] = link.at(index) == u'A' ? u'B' : u'A';
+        QVERIFY(!Invitation::open(udp, code, link));
+
+        const auto legacy = udp + Invitation::create(code, endpoints).sliced(8);
+        QVERIFY(Invitation::open(udp, code, legacy));
+        QVERIFY(!Invitation::open(udp, u"1235-copper-lantern"_s, legacy));
+    }
+
     void invitations()
     {
         const auto v4 = u"8.8.8.8:42310"_s;

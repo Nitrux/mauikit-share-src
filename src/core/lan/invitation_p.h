@@ -11,6 +11,8 @@ struct Invitation {
 
     static bool publicAddress(const QHostAddress &address);
     static QString create(const QString &code, const QStringList &candidates);
+    static QString seal(const QString &prefix, const QString &code, const QStringList &candidates);
+    static std::optional<Invitation> open(const QString &prefix, const QString &code, const QString &input);
     static std::optional<Invitation> parse(const QString &text);
 };
 }
