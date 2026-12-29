@@ -12,6 +12,7 @@ public:
     ~UdpPath();
     bool discover(const QString &server);
     QString address() const;
+    quint16 localPort() const;
     bool punch(const QHostAddress &peer, quint16 port);
     bool connected() const;
     bool failed() const;

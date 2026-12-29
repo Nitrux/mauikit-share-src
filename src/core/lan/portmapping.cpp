@@ -1,5 +1,6 @@
 #include "portmapping_p.h"
 #include "invitation_p.h"
+#include "igd_p.h"
 #include <QFile>
 #include <QNetworkDatagram>
 #include <climits>
@@ -9,6 +10,8 @@
 
 namespace MauiKit::Share {
 using namespace Qt::StringLiterals;
+
+PortMapping::PortMapping() = default;
 
 static QHostAddress gateway()
 {
@@ -46,16 +49,20 @@ void PortMapping::send(Stage next, QByteArray packet)
 
 void PortMapping::probe()
 {
-    probe(gateway(), 5351);
+    probe(gateway(), 5351, 1900);
 }
 
-void PortMapping::probe(const QHostAddress &router, quint16 routerPort)
+void PortMapping::probe(const QHostAddress &router, quint16 routerPort, quint16 discoveryPort)
 {
     if (router.isNull())
         return;
     socket.connectToHost(router, routerPort);
     if (socket.state() != QAbstractSocket::ConnectedState)
         return;
+    gatewayAddress = router;
+    local = socket.localAddress();
+    ssdpPort = discoveryPort;
+    elapsed.start();
     // PCP ANNOUNCE only queries the gateway. No MAP or lease deletion.
     QByteArray packet(24, 0);
     packet[0] = 2;
@@ -66,10 +73,10 @@ void PortMapping::probe(const QHostAddress &router, quint16 routerPort)
 
 void PortMapping::start(quint16 port, int seconds)
 {
-    start(port, seconds, gateway(), 5351);
+    start(port, seconds, gateway(), 5351, 1900);
 }
 
-void PortMapping::start(quint16 port, int seconds, const QHostAddress &router, quint16 routerPort)
+void PortMapping::start(quint16 port, int seconds, const QHostAddress &router, quint16 routerPort, quint16 discoveryPort)
 {
     stage = Done;
     if (router.isNull() || !port || seconds <= 0)
@@ -77,6 +84,10 @@ void PortMapping::start(quint16 port, int seconds, const QHostAddress &router, q
     socket.connectToHost(router, routerPort);
     if (socket.state() != QAbstractSocket::ConnectedState || Invitation::publicAddress(socket.localAddress()))
         return;
+    gatewayAddress = router;
+    local = socket.localAddress();
+    ssdpPort = discoveryPort;
+    elapsed.start();
     internal = port;
     lifetime = seconds;
     // RFC 6887 MAP: IPv4-mapped client, per-request nonce and TCP listener.
@@ -93,6 +104,25 @@ void PortMapping::start(quint16 port, int seconds, const QHostAddress &router, q
 }
 
 bool PortMapping::finished()
+{
+    if (!finishGateway())
+        return false;
+    if (!ssdpPort || (internal ? !mapped.isEmpty() : supported))
+        return true;
+    if (!igd) {
+        const int remaining = internal ? lifetime - int((elapsed.elapsed() + 999) / 1000) : 0;
+        if (internal && remaining <= 0)
+            return true;
+        igd = std::make_unique<Igd>(gatewayAddress, local, ssdpPort, internal, remaining);
+    }
+    if (!igd->finished())
+        return false;
+    supported = igd->available();
+    mapped = igd->endpoint();
+    return true;
+}
+
+bool PortMapping::finishGateway()
 {
     if (stage == Done || stage == Idle)
         return true;

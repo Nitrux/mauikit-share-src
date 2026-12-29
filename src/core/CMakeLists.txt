@@ -1,6 +1,7 @@
 share_module(ShareCore org.mauikit.share.direct
     SOURCES qml/directsessions.cpp qml/directsessions.h
             lan/invitation.cpp lan/invitation_p.h lan/portmapping.cpp lan/portmapping_p.h
+            lan/igd.cpp lan/igd_p.h
             lan/beacon.cpp lan/beacon.h lan/lansession.cpp lan/lansession.h
             transport/tcptransport.cpp transport/tcptransport.h
             transport/udp.cpp transport/udp_p.h

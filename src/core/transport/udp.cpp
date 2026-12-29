@@ -227,6 +227,7 @@ bool UdpPath::discover(const QString &server)
     return true;
 }
 
+quint16 UdpPath::localPort() const { return link->socket.localPort(); }
 QString UdpPath::address() const { return link->mapped; }
 bool UdpPath::failed() const { return link->dead; }
 bool UdpPath::connected() const { return link->paired && !link->dead; }

@@ -12,6 +12,10 @@ Maui.InfoDialog {
     required property var openFolder
     property bool localOnly: false
     property Component localNetworkNotice
+    property Component internetNetworkNotice
+    property var listener: null
+    onSessionChanged: listener = null
+    onUseInvitationChanged: listener = null
     property bool receiving: false
     property var session: null
     readonly property string phase: session ? session.state : "idle"
@@ -19,6 +23,7 @@ Maui.InfoDialog {
     readonly property bool internet: !localOnly && internetAction.checked
     readonly property bool useInvitation: internet && !manual.checked
     onInternetChanged: {
+        listener = null
         manual.checked = false
         view.alert("", 0)
         if (internet && senderPanel.activeCode)
@@ -30,6 +35,16 @@ Maui.InfoDialog {
 
     readonly property Connections returnEvents: Connections {
         target: view.session
+        function onInternetListener(port, protocol, family, seconds) {
+            if (!view.internet || !view.visible || seconds <= 0
+                    || (protocol === "tcp" && !view.receiving && !view.useInvitation))
+                return
+            if (view.listener && view.listener.port === port && view.listener.protocol === protocol
+                    && view.listener.family === family)
+                return
+            view.listener = null
+            view.listener = { port, protocol, family, seconds }
+        }
         function onReturnReady(invitation) {
             view.returnLink = invitation
             view.alert("", 0)
@@ -293,6 +308,15 @@ Maui.InfoDialog {
     }
 
     readonly property ActionGroup networkModes: ActionGroup {}
+
+    Loader {
+        Layout.fillWidth: true
+        sourceComponent: view.internetNetworkNotice
+        active: view.visible && view.internet && !!view.listener
+            && (senderPanel.activeCode || view.phase === "return_wait"
+                || (view.phase === "connecting" && view.listener.protocol === "udp"))
+        visible: !!item && item.enabled
+    }
 
     Loader {
         Layout.fillWidth: true
@@ -675,11 +699,26 @@ Maui.InfoDialog {
                 Accessible.name: placeholderText
             }
 
-            Maui.TextField {
-                id: returnInput
+            RowLayout {
                 Layout.fillWidth: true
                 visible: manual.checked && !view.receiving && view.internet
-                placeholderText: qsTr("Paste a return invitation")
+                spacing: detailsSection.spacing
+
+                Maui.TextField {
+                    id: returnInput
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Paste a return invitation")
+                }
+
+                Button {
+                    text: qsTr("Connect")
+                    enabled: returnInput.text.trim().length > 0
+                        && (!stunServer.visible || stunServer.text.trim().length > 0)
+                    onClicked: {
+                        view.alert("", 0)
+                        view.session.connectReturn(returnInput.text.trim(), stunServer.visible ? stunServer.text.trim() : "")
+                    }
+                }
             }
 
             CheckBox {
@@ -708,28 +747,23 @@ Maui.InfoDialog {
 
             Button {
                 Layout.alignment: Qt.AlignHCenter
-                visible: manual.checked && view.internet
+                visible: manual.checked && view.receiving && view.internet
                 id: returnButton
-                text: view.receiving ? qsTr("Create return invitation") : qsTr("Connect to recipient")
+                text: qsTr("Create return invitation")
                 contentItem: ActionOperationLabel {
                     text: returnButton.text
                     textFont: returnButton.font
                     textColor: returnButton.icon.color
                     busy: pairingRow.visible && view.exchanging && view.session.returning
                 }
-                enabled: (view.receiving ? pairing.complete : returnInput.text.trim().length > 0)
-                    && (!stunServer.visible || stunServer.text.trim().length > 0)
+                enabled: pairing.complete && (!stunServer.visible || stunServer.text.trim().length > 0)
                 onClicked: {
                     view.alert("", 0)
                     const server = stunServer.visible ? stunServer.text.trim() : ""
-                    if (view.receiving) {
-                        view.returnLink = ""
-                        replyInput.clear()
-                        view.session = view.receiver.createObject(view, {code: pairing.code, returning: true})
-                        view.session.startReturn(server)
-                    } else {
-                        view.session.connectReturn(returnInput.text.trim(), server)
-                    }
+                    view.returnLink = ""
+                    replyInput.clear()
+                    view.session = view.receiver.createObject(view, {code: pairing.code, returning: true})
+                    view.session.startReturn(server)
                 }
             }
 

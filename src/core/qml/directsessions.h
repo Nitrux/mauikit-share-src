@@ -30,6 +30,7 @@ public:
     Q_INVOKABLE void connectReturn(const QString &invitation, const QString &stunServer = {});
 
 Q_SIGNALS:
+    void internetListener(int port, QString protocol, QString family, int seconds);
     void returnReady(QString invitation);
     void returnFailed();
     void localOnlyChanged();

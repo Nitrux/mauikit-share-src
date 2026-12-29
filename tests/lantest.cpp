@@ -166,6 +166,122 @@ private slots:
         QCOMPARE(qFromBigEndian<quint32>(release.constData() + (natPmp ? 8 : 4)), 0u);
     }
 
+    void igdFallback_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        for (const auto name : {"probe", "mapping", "private", "foreign", "occupied", "permanent", "reassigned"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+
+    void igdFallback()
+    {
+        QFETCH(QString, scenario);
+        const QHostAddress host(QHostAddress::LocalHost);
+        QUdpSocket router, discovery;
+        QTcpServer http;
+        QVERIFY(router.bind(host, 0));
+        QVERIFY(discovery.bind(host, 0));
+        QVERIFY(http.listen(host));
+        const bool probe = scenario == u"probe";
+        auto mapping = std::make_unique<PortMapping>();
+        if (probe)
+            mapping->probe(host, router.localPort(), discovery.localPort());
+        else
+            mapping->start(42000, 300, host, router.localPort(), discovery.localPort());
+
+        QTRY_VERIFY(router.hasPendingDatagrams());
+        auto packet = router.receiveDatagram();
+        router.writeDatagram(packet.makeReply(QByteArray::fromHex(probe ? "0080000100000000" : "0081000100000000")));
+        QVERIFY(until([&] { mapping->finished(); return router.hasPendingDatagrams(); }));
+        packet = router.receiveDatagram();
+        QCOMPARE(packet.data(), QByteArray(2, 0));
+        router.writeDatagram(packet.makeReply(QByteArray::fromHex("008000030000000000000000")));
+        QVERIFY(until([&] { mapping->finished(); return discovery.hasPendingDatagrams(); }));
+        packet = discovery.receiveDatagram();
+        QVERIFY(packet.data().startsWith("M-SEARCH * HTTP/1.1"));
+        discovery.writeDatagram(packet.makeReply("HTTP/1.1 200 OK\r\nLOCATION: http://127.0.0.1:"
+            + QByteArray::number(http.serverPort()) + "/device.xml\r\n\r\n"));
+
+        auto exchange = [&](const QByteArray &body, bool fault = false) -> QByteArray {
+            if (!until([&] {
+                if (mapping)
+                    mapping->finished();
+                return http.hasPendingConnections();
+            }))
+                return {};
+            auto *client = http.nextPendingConnection();
+            QByteArray request;
+            if (!until([&] {
+                request += client->readAll();
+                const auto split = request.indexOf("\r\n\r\n");
+                if (split < 0)
+                    return false;
+                for (const auto &line : request.left(split).split('\n'))
+                    if (line.toLower().startsWith("content-length:"))
+                        return request.size() >= split + 4 + line.mid(15).trimmed().toInt();
+                return request.startsWith("GET ");
+            }))
+                return {};
+            const QByteArray status = fault ? "500 Internal Server Error" : "200 OK";
+            client->write("HTTP/1.1 " + status + "\r\nContent-Type: text/xml\r\nConnection: close\r\nContent-Length: "
+                + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            client->disconnectFromHost();
+            return request;
+        };
+        const QByteArray path = scenario == u"foreign" ? "http://127.0.0.2/control" : "/control";
+        QVERIFY(exchange("<root><device><serviceList><service>"
+            "<serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>"
+            + path + "</controlURL></service></serviceList></device></root>").startsWith("GET /device.xml "));
+        if (scenario != u"foreign") {
+            const QByteArray ip = scenario == u"private" ? "100.64.0.1" : "8.8.8.8";
+            const auto get = exchange("<GetExternalIPAddressResponse><NewExternalIPAddress>" + ip
+                + "</NewExternalIPAddress></GetExternalIPAddressResponse>");
+            QVERIFY(get.startsWith("POST /control "));
+            QVERIFY(get.contains("#GetExternalIPAddress"));
+        }
+        const bool success = scenario == u"mapping" || scenario == u"reassigned";
+        const bool attempt = success || scenario == u"permanent";
+        if (scenario == u"occupied")
+            QVERIFY(exchange("<GetSpecificPortMappingEntryResponse/>").contains("#GetSpecificPortMappingEntry"));
+        QByteArray marker;
+        if (attempt) {
+            QVERIFY(exchange("<Fault><detail><errorCode>714</errorCode></detail></Fault>", true)
+                        .contains("#GetSpecificPortMappingEntry"));
+            const auto add = scenario == u"permanent"
+                ? exchange("<Fault><errorCode>725</errorCode></Fault>", true)
+                : exchange("<AddPortMappingResponse/>");
+            QVERIFY(add.contains("#AddPortMapping"));
+            QVERIFY(add.contains("<NewInternalClient>127.0.0.1</NewInternalClient>"));
+            QVERIFY(add.contains("<NewInternalPort>42000</NewInternalPort>"));
+            QVERIFY(add.contains("<NewExternalPort>42000</NewExternalPort>"));
+            QVERIFY(add.contains("<NewProtocol>TCP</NewProtocol>"));
+            const auto field = [&](const QByteArray &name) {
+                const QByteArray start = "<" + name + ">";
+                const auto pos = add.indexOf(start) + start.size();
+                return add.mid(pos, add.indexOf("</" + name + ">") - pos);
+            };
+            marker = field("NewPortMappingDescription");
+            QVERIFY(marker.startsWith("Fling-"));
+            const int lease = field("NewLeaseDuration").toInt();
+            QVERIFY(lease > 0 && lease <= 300);
+        }
+        QVERIFY(until([&] { return mapping->finished(); }));
+        QCOMPARE(mapping->available(), probe || success);
+        QCOMPARE(mapping->endpoint(), success ? u"8.8.8.8:42000"_s : QString());
+        mapping.reset();
+        if (attempt) {
+            if (!success || scenario == u"reassigned")
+                marker = "another application";
+            QVERIFY(exchange("<GetSpecificPortMappingEntryResponse><NewInternalClient>127.0.0.1</NewInternalClient>"
+                "<NewInternalPort>42000</NewInternalPort><NewPortMappingDescription>" + marker
+                + "</NewPortMappingDescription></GetSpecificPortMappingEntryResponse>").contains("#GetSpecificPortMappingEntry"));
+            if (scenario == u"mapping")
+                QVERIFY(exchange("<DeletePortMappingResponse/>").contains("#DeletePortMapping"));
+        }
+        QTest::qWait(50);
+        QVERIFY(!http.hasPendingConnections());
+    }
+
     void invitations()
     {
         const auto v4 = u"8.8.8.8:42310"_s;

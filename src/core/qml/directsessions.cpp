@@ -34,9 +34,7 @@ public:
             remaining = pairingTimeout;
             Q_EMIT status(u"return_wait"_s);
             if (stunServer.isEmpty()) {
-                mapping = std::make_unique<PortMapping>();
-                mapping->start(lan->port(), remaining);
-                preparingInvitation = true;
+                prepareInvitation();
             } else if (!discover(stunServer)) {
                 return stop(u"failed"_s, u"return_failed"_s);
             }
@@ -102,11 +100,7 @@ public:
             Q_EMIT invitation({});
             return;
         }
-        if (!mapping) {
-            mapping = std::make_unique<PortMapping>();
-            mapping->start(lan->port(), remaining);
-        }
-        preparingInvitation = true;
+        prepareInvitation();
     }
 
     void cancel()
@@ -136,6 +130,7 @@ public:
 
 Q_SIGNALS:
     void status(QString value);
+    void internetListener(int port, QString protocol, QString family, int seconds);
     void returnReady(QString invitation);
     void returnFailed();
     void internetChecked(bool available);
@@ -165,6 +160,16 @@ private:
     bool ended = false;
     Phase previous = Phase::Idle;
     qint64 total = 0, last = -1;
+
+    void prepareInvitation()
+    {
+        if (!mapping) {
+            mapping = std::make_unique<PortMapping>();
+            if (Invitation::create(announced, lan->localEndpoints()).isEmpty())
+                mapping->start(lan->port(), remaining);
+        }
+        preparingInvitation = true;
+    }
 
     void stop(const QString &state, const QString &reason = {})
     {
@@ -238,6 +243,7 @@ private:
                 if (text.isEmpty() || (sender && !udp->punch(peerAddress, peerPort)))
                     return stop(u"failed"_s, u"return_failed"_s);
                 udpAnnounced = true;
+                Q_EMIT internetListener(udp->localPort(), u"udp"_s, u"ipv4"_s, remaining);
                 Q_EMIT returnReady((sender ? u"fling-reply://"_s : u"fling-udp://"_s) + text.sliced(8));
             }
             if (udp->connected()) {
@@ -267,6 +273,13 @@ private:
                 else
                     candidates.append(mapping->endpoint());
                 const auto text = Invitation::create(announced, candidates);
+                if (const auto invitation = Invitation::parse(text)) {
+                    // The public port may be translated. The host firewall needs the bound port.
+                    const bool v6 = invitation->endpoints.first().startsWith(u'[');
+                    const bool v4 = !invitation->endpoints.last().startsWith(u'[');
+                    Q_EMIT internetListener(lan->port(), u"tcp"_s,
+                        v4 && v6 ? u"both"_s : v6 ? u"ipv6"_s : u"ipv4"_s, remaining);
+                }
                 if (reverse) {
                     if (text.isEmpty())
                         return stop(u"failed"_s, u"return_failed"_s);
@@ -371,6 +384,7 @@ SessionWorker *DirectSession::begin(bool internet)
         Q_EMIT localModeChanged();
     }
     connect(threadHandle, &QThread::finished, worker, &QObject::deleteLater);
+    connect(worker, &SessionWorker::internetListener, this, &DirectSession::internetListener);
     connect(worker, &SessionWorker::returnReady, this, &DirectSession::returnReady);
     connect(worker, &SessionWorker::returnFailed, this, &DirectSession::returnFailed);
     connect(worker, &SessionWorker::status, this, &DirectSession::setState);
