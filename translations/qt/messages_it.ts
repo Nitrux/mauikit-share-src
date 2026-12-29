@@ -28,8 +28,8 @@
         <translation>Codice di abbinamento</translation>
     </message>
     <message>
-        <source>Only share this invitation with someone you trust.</source>
-        <translation>Condividi questo invito solo con persone di cui ti fidi.</translation>
+        <source>This invitation includes your public IP address.</source>
+        <translation>Questo invito contiene il tuo indirizzo IP pubblico.</translation>
     </message>
     <message>
         <source>Share the code, then paste the recipient’s return invitation.</source>
@@ -295,12 +295,8 @@
         <translation>Risposta di connessione</translation>
     </message>
     <message>
-        <source>Send this invitation privately to the sender. Keep this dialog open.</source>
-        <translation>Invia questo invito in privato al mittente. Lascia aperta questa finestra.</translation>
-    </message>
-    <message>
-        <source>Send this reply privately to the recipient. Keep this dialog open.</source>
-        <translation>Invia questa risposta in privato al destinatario. Lascia aperta questa finestra.</translation>
+        <source>Includes your public IP. Share privately and keep this dialog open.</source>
+        <translation>Include il tuo IP pubblico. Condividi in privato e lascia aperta questa finestra.</translation>
     </message>
     <message>
         <source>Paste the sender’s reply</source>

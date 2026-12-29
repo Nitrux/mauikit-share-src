@@ -503,8 +503,7 @@ Maui.InfoDialog {
         flat: false
         iconSource: "view-links"
         label1.text: view.receiving ? qsTr("Return invitation") : qsTr("Connection reply")
-        label2.text: view.receiving ? qsTr("Send this invitation privately to the sender. Keep this dialog open.")
-                                    : qsTr("Send this reply privately to the recipient. Keep this dialog open.")
+        label2.text: qsTr("Includes your public IP. Share privately and keep this dialog open.")
         label2.wrapMode: Text.Wrap
         ToolButton {
             text: qsTr("Copy")
@@ -570,7 +569,7 @@ Maui.InfoDialog {
             iconSource: "emblem-warning"
             label1.text: senderPanel.expired ? qsTr("Pairing code expired") : qsTr("Share privately")
             label2.text: senderPanel.expired ? qsTr("Generate a new code to continue sharing.")
-                : view.useInvitation ? qsTr("Only share this invitation with someone you trust.")
+                : view.useInvitation ? qsTr("This invitation includes your public IP address.")
                 : qsTr("Only share this code with someone you trust.")
             label2.wrapMode: Text.Wrap
             label2.verticalAlignment: Text.AlignTop

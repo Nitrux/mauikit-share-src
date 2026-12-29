@@ -28,8 +28,8 @@
         <translation>Kopplungscode</translation>
     </message>
     <message>
-        <source>Only share this invitation with someone you trust.</source>
-        <translation>Teile diese Einladung nur mit Personen, denen du vertraust.</translation>
+        <source>This invitation includes your public IP address.</source>
+        <translation>Diese Einladung enthält deine öffentliche IP-Adresse.</translation>
     </message>
     <message>
         <source>Share the code, then paste the recipient’s return invitation.</source>
@@ -295,12 +295,8 @@
         <translation>Verbindungsantwort</translation>
     </message>
     <message>
-        <source>Send this invitation privately to the sender. Keep this dialog open.</source>
-        <translation>Sende diese Einladung privat an den Absender. Lass diesen Dialog geöffnet.</translation>
-    </message>
-    <message>
-        <source>Send this reply privately to the recipient. Keep this dialog open.</source>
-        <translation>Sende diese Antwort privat an den Empfänger. Lass diesen Dialog geöffnet.</translation>
+        <source>Includes your public IP. Share privately and keep this dialog open.</source>
+        <translation>Enthält deine öffentliche IP-Adresse. Privat teilen und diesen Dialog geöffnet lassen.</translation>
     </message>
     <message>
         <source>Paste the sender’s reply</source>

@@ -28,8 +28,8 @@
         <translation>Pairing code</translation>
     </message>
     <message>
-        <source>Only share this invitation with someone you trust.</source>
-        <translation>Only share this invitation with someone you trust.</translation>
+        <source>This invitation includes your public IP address.</source>
+        <translation>This invitation includes your public IP address.</translation>
     </message>
     <message>
         <source>Share the code, then paste the recipient’s return invitation.</source>
@@ -295,12 +295,8 @@
         <translation>Connection reply</translation>
     </message>
     <message>
-        <source>Send this invitation privately to the sender. Keep this dialog open.</source>
-        <translation>Send this invitation privately to the sender. Keep this dialog open.</translation>
-    </message>
-    <message>
-        <source>Send this reply privately to the recipient. Keep this dialog open.</source>
-        <translation>Send this reply privately to the recipient. Keep this dialog open.</translation>
+        <source>Includes your public IP. Share privately and keep this dialog open.</source>
+        <translation>Includes your public IP. Share privately and keep this dialog open.</translation>
     </message>
     <message>
         <source>Paste the sender’s reply</source>

@@ -35,7 +35,7 @@ static QHostAddress candidate(const QString &endpoint)
     return format.arg(address.toString()).arg(url.port()) == endpoint ? address : QHostAddress{};
 }
 
-QString Invitation::create(const QString &code, const QStringList &candidates)
+static QString canonicalInvitation(const QString &code, const QStringList &candidates)
 {
     const auto normalized = normalizeCode(code, true);
     if (!normalized)
@@ -56,8 +56,30 @@ QString Invitation::create(const QString &code, const QStringList &candidates)
     return u"fling://"_s + first + u'/' + *normalized + (all.isEmpty() ? QString{} : u"?alt="_s + all.join(u','));
 }
 
-std::optional<Invitation> Invitation::parse(const QString &text)
+static const auto encodedPrefix = u"fling://v1/"_s;
+
+QString Invitation::create(const QString &code, const QStringList &candidates)
 {
+    const auto plain = canonicalInvitation(code, candidates);
+    if (plain.isEmpty())
+        return {};
+    // Conceal the endpoint and code at a glance. This is reversible, not encryption.
+    return encodedPrefix + QString::fromLatin1(plain.sliced(8).toLatin1().toBase64(
+        QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+}
+
+std::optional<Invitation> Invitation::parse(const QString &input)
+{
+    const bool encoded = input.startsWith(encodedPrefix);
+    QString text = input;
+    if (encoded) {
+        // At most 512 bytes including the original eight-byte scheme.
+        if (input.size() > encodedPrefix.size() + (512 - 8) * 4 / 3)
+            return {};
+        const auto payload = input.sliced(encodedPrefix.size()).toLatin1();
+        text = u"fling://"_s + QString::fromLatin1(QByteArray::fromBase64(
+            payload, QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors));
+    }
     if (text.size() > 512 || !text.startsWith(u"fling://"))
         return {};
     const auto slash = text.indexOf(u'/', 8);
@@ -68,7 +90,7 @@ std::optional<Invitation> Invitation::parse(const QString &text)
     if (parts.size() == 2)
         result.endpoints.append(parts.last().split(u','));
     // Accept only the literal public IP endpoints and code our encoder would emit.
-    if (create(result.code, result.endpoints) != text)
+    if ((encoded ? create : canonicalInvitation)(result.code, result.endpoints) != input)
         return {};
     return result;
 }

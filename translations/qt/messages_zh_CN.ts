@@ -28,8 +28,8 @@
         <translation>配对码</translation>
     </message>
     <message>
-        <source>Only share this invitation with someone you trust.</source>
-        <translation>仅与信任的人分享此邀请。</translation>
+        <source>This invitation includes your public IP address.</source>
+        <translation>此邀请包含你的公网 IP 地址。</translation>
     </message>
     <message>
         <source>Share the code, then paste the recipient’s return invitation.</source>
@@ -294,12 +294,8 @@
         <translation>连接回复</translation>
     </message>
     <message>
-        <source>Send this invitation privately to the sender. Keep this dialog open.</source>
-        <translation>请私下将此邀请发送给发送方，并保持此对话框打开。</translation>
-    </message>
-    <message>
-        <source>Send this reply privately to the recipient. Keep this dialog open.</source>
-        <translation>请私下将此回复发送给接收方，并保持此对话框打开。</translation>
+        <source>Includes your public IP. Share privately and keep this dialog open.</source>
+        <translation>包含你的公网 IP 地址。请私下分享并保持此对话框打开。</translation>
     </message>
     <message>
         <source>Paste the sender’s reply</source>

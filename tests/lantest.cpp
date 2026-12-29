@@ -287,7 +287,15 @@ private slots:
         const auto v4 = u"8.8.8.8:42310"_s;
         const auto v6 = u"[2606:4700:4700::1111]:42310"_s;
         const auto text = Invitation::create(code, {u"192.168.0.2:1234"_s, v4, v6, v4});
-        QCOMPARE(text, u"fling://"_s + v6 + u'/' + code + u"?alt="_s + v4);
+        QVERIFY(text.startsWith(u"fling://v1/"));
+        QVERIFY(!text.contains(v6) && !text.contains(v4) && !text.contains(code));
+        const auto legacy = Invitation::parse(u"fling://"_s + v6 + u'/' + code + u"?alt="_s + v4);
+        QVERIFY(legacy);
+        QCOMPARE(legacy->code, code);
+        QCOMPARE(legacy->endpoints, QStringList({v6, v4}));
+        QVERIFY(!Invitation::parse(text + u'='));
+        QVERIFY(!Invitation::parse(u"fling://v1/!"_s));
+        QVERIFY(!Invitation::parse(u"fling://v1/"_s + QString(673, u'A')));
         const auto parsed = Invitation::parse(text);
         QVERIFY(parsed);
         QCOMPARE(parsed->code, code);
