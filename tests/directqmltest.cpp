@@ -1,6 +1,8 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QSignalSpy>
+#include <QNetworkDatagram>
+#include <QUdpSocket>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
@@ -12,6 +14,47 @@ class DirectQmlTest : public QObject
     Q_OBJECT
 
 private slots:
+    void stunFallback()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQml\n"
+                          "import org.mauikit.share.direct\n"
+                          "SendSession { pairingTimeout: 60 }", QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> sender(component.create());
+        QVERIFY(sender);
+        QTemporaryFile file;
+        QVERIFY(file.open());
+        QVERIFY(sender->setProperty("files", QVariant::fromValue(QList<QUrl>{QUrl::fromLocalFile(file.fileName())})));
+        QUdpSocket first, second;
+        QStringList servers;
+        for (auto *server : {&first, &second}) {
+            QVERIFY(server->bind(QHostAddress(QHostAddress::LocalHost), 0));
+            servers.append(QStringLiteral("127.0.0.1:%1").arg(server->localPort()));
+        }
+        QVERIFY(sender->setProperty("stunServers", servers));
+        QVERIFY(QMetaObject::invokeMethod(sender.get(), "start"));
+        QTRY_VERIFY(!sender->property("code").toString().isEmpty());
+        QVERIFY(!first.hasPendingDatagrams() && !second.hasPendingDatagrams());
+        const auto invitation = QStringLiteral("fling-udp://8.8.8.8:40824/") + sender->property("code").toString();
+        QVERIFY(QMetaObject::invokeMethod(sender.get(), "connectReturn", Q_ARG(QString, invitation), Q_ARG(QString, QString())));
+        for (auto *server : {&first, &second}) {
+            QTRY_VERIFY(server->hasPendingDatagrams());
+            if (server == &first)
+                QVERIFY(!second.hasPendingDatagrams());
+            const auto request = server->receiveDatagram();
+            auto reply = request.data();
+            QCOMPARE(reply.size(), 20);
+            QCOMPARE(reply.left(8), QByteArray::fromHex("000100002112a442"));
+            // Each server returns a loopback mapping, so no peer traffic can start.
+            reply.replace(0, 4, QByteArray::fromHex("0101000c"));
+            reply.append(QByteArray::fromHex("00200008000181125e12a443"));
+            QCOMPARE(server->writeDatagram(request.makeReply(reply)), reply.size());
+        }
+        QTRY_COMPARE(sender->property("error").toString(), QStringLiteral("return_stun_failed"));
+    }
+
     void pairingExpires()
     {
         QQmlEngine engine;

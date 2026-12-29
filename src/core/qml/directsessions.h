@@ -14,6 +14,7 @@ class DirectSession : public QObject
     Q_OBJECT
     QML_ANONYMOUS
     Q_PROPERTY(bool localOnly MEMBER localOnly NOTIFY localOnlyChanged)
+    Q_PROPERTY(QStringList stunServers MEMBER stunServers NOTIFY stunServersChanged)
     Q_PROPERTY(int lanPort MEMBER lanPort NOTIFY lanPortChanged)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(qint64 totalBytes READ totalBytes NOTIFY countersChanged)
@@ -35,6 +36,7 @@ Q_SIGNALS:
     void returnFailed();
     void localOnlyChanged();
     void lanPortChanged();
+    void stunServersChanged();
     void stateChanged();
     void countersChanged();
     void localModeChanged();
@@ -51,6 +53,7 @@ protected:
     qint64 bytes = 0, total = 0;
 
     bool localOnly = false;
+    QStringList stunServers;
 
 private:
     bool local = true;

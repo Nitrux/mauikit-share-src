@@ -4,6 +4,14 @@
 <context>
     <name>DirectSendView</name>
     <message>
+        <source>No public address found. Enable STUN in Advanced settings to try UDP.</source>
+        <translation>未找到公网地址。请在高级设置中启用 STUN 以尝试 UDP。</translation>
+    </message>
+    <message>
+        <source>STUN could not find a public address. Try another network.</source>
+        <translation>STUN 未找到公网地址。请尝试其他网络。</translation>
+    </message>
+    <message>
         <source>Local Network</source>
         <translation>局域网</translation>
     </message>
@@ -306,8 +314,8 @@
         <translation>粘贴反向邀请</translation>
     </message>
     <message>
-        <source>Set a STUN server in advanced settings for this invitation.</source>
-        <translation>请在高级设置中为此邀请配置 STUN 服务器。</translation>
+        <source>Enable STUN in Advanced settings to use this invitation.</source>
+        <translation>请在高级设置中启用 STUN 以使用此邀请。</translation>
     </message>
     <message>
         <source>Create invitation</source>

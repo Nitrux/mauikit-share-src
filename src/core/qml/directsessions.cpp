@@ -20,7 +20,8 @@ public:
     int pairingTimeout = 0;
     bool requireConfirmation = false;
     QStringList sources;
-    QString target, code, address, stunServer;
+    QString target, code, address;
+    QStringList stunServers;
     bool reverse = false;
 
     void run()
@@ -33,11 +34,7 @@ public:
             pairingClock.start();
             remaining = pairingTimeout;
             Q_EMIT status(u"return_wait"_s);
-            if (stunServer.isEmpty()) {
-                prepareInvitation();
-            } else if (!discover(stunServer)) {
-                return stop(u"failed"_s, u"return_failed"_s);
-            }
+            prepareInvitation();
         } else if (!(sender ? lan->listen({}, port) : lan->join(code, address))) {
             return stop(u"failed"_s, u"invalid_lan_request"_s);
         }
@@ -46,16 +43,21 @@ public:
         timer->start(10);
     }
 
-    bool discover(const QString &server)
+    bool discoverNext()
     {
-        udp = std::make_unique<UdpPath>();
-        if (udp->discover(server))
-            return true;
+        // Each attempt owns its socket and DNS lookup. Keep the successful
+        // socket for hole punching once its address has been shared.
         udp.reset();
+        while (!stunServers.isEmpty()) {
+            udp = std::make_unique<UdpPath>();
+            if (udp->discover(stunServers.takeFirst()))
+                return true;
+            udp.reset();
+        }
         return false;
     }
 
-    void connectReturn(const QString &text, const QString &server)
+    void connectReturn(const QString &text, const QStringList &servers)
     {
         if (!lan || lan->state() != LanSession::State::Listening || ended || !peerAddress.isNull())
             return Q_EMIT returnFailed();
@@ -73,8 +75,13 @@ public:
             return Q_EMIT returnFailed();
         const QUrl endpoint(u"fling://"_s + parsed->endpoints.first());
         const QHostAddress ip(endpoint.host());
-        if (ip.protocol() != QAbstractSocket::IPv4Protocol || (sender && !discover(server)))
+        if (ip.protocol() != QAbstractSocket::IPv4Protocol)
             return Q_EMIT returnFailed();
+        if (sender) {
+            stunServers = servers;
+            if (!discoverNext())
+                return Q_EMIT returnFailed();
+        }
         if (!sender && (!reverse || !udp || !udp->punch(ip, endpoint.port())))
             return Q_EMIT returnFailed();
         peerAddress = ip;
@@ -236,11 +243,16 @@ private:
         }
         using State = LanSession::State;
         if (udp && !usingUdp && lan->state() == State::Listening) {
-            if (udp->failed())
+            if (udp->failed() && udpAnnounced)
                 return stop(u"failed"_s, u"return_failed"_s);
-            if (!udpAnnounced && !udp->address().isEmpty()) {
-                const auto text = Invitation::create(announced, {udp->address()});
-                if (text.isEmpty() || (sender && !udp->punch(peerAddress, peerPort)))
+            if (!udpAnnounced && (udp->failed() || !udp->address().isEmpty())) {
+                const auto text = udp->failed() ? QString{} : Invitation::create(announced, {udp->address()});
+                if (text.isEmpty()) {
+                    if (!discoverNext())
+                        return stop(u"failed"_s, u"return_stun_failed"_s);
+                    return;
+                }
+                if (sender && !udp->punch(peerAddress, peerPort))
                     return stop(u"failed"_s, u"return_failed"_s);
                 udpAnnounced = true;
                 Q_EMIT internetListener(udp->localPort(), u"udp"_s, u"ipv4"_s, remaining);
@@ -281,8 +293,14 @@ private:
                         v4 && v6 ? u"both"_s : v6 ? u"ipv6"_s : u"ipv4"_s, remaining);
                 }
                 if (reverse) {
-                    if (text.isEmpty())
-                        return stop(u"failed"_s, u"return_failed"_s);
+                    if (text.isEmpty()) {
+                        // Only use STUN after exhausting TCP endpoints.
+                        if (stunServers.isEmpty())
+                            return stop(u"failed"_s, u"return_no_endpoint"_s);
+                        if (!discoverNext())
+                            return stop(u"failed"_s, u"return_stun_failed"_s);
+                        return;
+                    }
                     Q_EMIT returnReady(u"fling-return://"_s + text.sliced(8));
                 } else {
                     Q_EMIT invitation(text);
@@ -402,7 +420,8 @@ void DirectSession::connectReturn(const QString &invitation, const QString &serv
 {
     if (localOnly || !worker || (state() != u"waiting" && state() != u"return_wait"))
         return Q_EMIT returnFailed();
-    QMetaObject::invokeMethod(worker, &SessionWorker::connectReturn, Qt::QueuedConnection, invitation, server);
+    const auto servers = server.isEmpty() ? stunServers : QStringList{server};
+    QMetaObject::invokeMethod(worker, &SessionWorker::connectReturn, Qt::QueuedConnection, invitation, servers);
 }
 
 void DirectSession::cancel()
@@ -503,7 +522,7 @@ void ReceiveSession::launchReceiver(bool reverse, const QString &server)
     if (!begin(internet))
         return;
     worker->reverse = reverse;
-    worker->stunServer = server;
+    worker->stunServers = server.isEmpty() ? stunServers : QStringList{server};
     worker->pairingTimeout = reverse ? 300 : 0;
     worker->code = code;
     worker->address = manualPeerAddress;

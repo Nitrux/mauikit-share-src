@@ -21,7 +21,10 @@ Maui.InfoDialog {
     readonly property string phase: session ? session.state : "idle"
 
     readonly property bool internet: !localOnly && internetAction.checked
+    property bool stunEnabled: true
     property string stunServer: ""
+    readonly property list<string> discoveryServers: !stunEnabled || localOnly ? []
+        : stunServer.trim() ? [stunServer.trim()] : ["stun.cloudflare.com:3478", "stun.l.google.com:19302"]
     readonly property bool needsReturn: internet && !receiving && !!session
         && session.invitationStatus === "unavailable"
     readonly property bool useInvitation: internet && !needsReturn
@@ -93,6 +96,7 @@ Maui.InfoDialog {
         Direct.SendSession {
             requireConfirmation: true
             id: sending
+            stunServers: view.discoveryServers
             pairingTimeout: 300
             property bool preparing: false
             property string invitationStatus: "checking"
@@ -129,6 +133,8 @@ Maui.InfoDialog {
 
     function networkError(reason) {
         switch (reason) {
+        case "return_no_endpoint": return qsTr("No public address found. Enable STUN in Advanced settings to try UDP.")
+        case "return_stun_failed": return qsTr("STUN could not find a public address. Try another network.")
         case "listen_failed": return qsTr("No Fling port is available. Close another transfer and try again.")
         case "discovery_unavailable": return qsTr("Discovery is unavailable. Enter the address and port manually.")
         case "discovery_timeout": return qsTr("Sender not found. Check the code or enter the address and port.")
@@ -141,6 +147,7 @@ Maui.InfoDialog {
     readonly property Component receiver: Component {
         Direct.ReceiveSession {
             id: attempt
+            stunServers: view.discoveryServers
             localOnly: view.localOnly
             onFailed: reason => {
                 if (view.session !== attempt)
@@ -478,7 +485,7 @@ Maui.InfoDialog {
                     view.returnLink = ""
                     replyInput.clear()
                     view.session = view.receiver.createObject(view, {code: invitationInput.code})
-                    view.session.startReturn(view.stunServer.trim())
+                    view.session.startReturn()
                     return
                 }
                 view.session = view.receiver.createObject(view, {
@@ -745,11 +752,11 @@ Maui.InfoDialog {
                     enabled: returnInput.value.startsWith("fling-return://") || returnInput.udp
                     onClicked: {
                         view.alert("", 0)
-                        if (returnInput.udp && !view.stunServer.trim()) {
-                            view.alert(qsTr("Set a STUN server in advanced settings for this invitation."), 2)
+                        if (returnInput.udp && !view.stunEnabled) {
+                            view.alert(qsTr("Enable STUN in Advanced settings to use this invitation."), 2)
                             return
                         }
-                        view.session.connectReturn(returnInput.value, returnInput.udp ? view.stunServer.trim() : "")
+                        view.session.connectReturn(returnInput.value)
                     }
                 }
             }

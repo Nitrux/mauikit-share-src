@@ -4,6 +4,14 @@
 <context>
     <name>DirectSendView</name>
     <message>
+        <source>No public address found. Enable STUN in Advanced settings to try UDP.</source>
+        <translation>Nessun indirizzo pubblico trovato. Attiva STUN nelle impostazioni avanzate per provare UDP.</translation>
+    </message>
+    <message>
+        <source>STUN could not find a public address. Try another network.</source>
+        <translation>STUN non ha trovato un indirizzo pubblico. Prova un’altra rete.</translation>
+    </message>
+    <message>
         <source>Local Network</source>
         <translation>Rete locale</translation>
     </message>
@@ -307,8 +315,8 @@
         <translation>Incolla un invito di ritorno</translation>
     </message>
     <message>
-        <source>Set a STUN server in advanced settings for this invitation.</source>
-        <translation>Configura un server STUN nelle impostazioni avanzate per questo invito.</translation>
+        <source>Enable STUN in Advanced settings to use this invitation.</source>
+        <translation>Attiva STUN nelle impostazioni avanzate per usare questo invito.</translation>
     </message>
     <message>
         <source>Create invitation</source>
