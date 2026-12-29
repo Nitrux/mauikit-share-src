@@ -122,7 +122,7 @@ struct UdpPath::Link final {
                 ++delivered;
                 const auto elapsed = now - sampleStart;
                 if (elapsed >= qMax<qint64>(50, rtt)) {
-                    flightLimit = int(qBound<qint64>(32, 2 * delivered * minRtt / elapsed, MaxFlight));
+                    flightLimit = int(qBound(qint64{32}, 2 * delivered * minRtt / elapsed, qint64{MaxFlight}));
                     window = qMin(window, flightLimit);
                     delivered = 0;
                 }
@@ -242,7 +242,7 @@ struct UdpPath::Link final {
         }
         if (outgoing.empty())
             return;
-        const qint64 timeout = rtt ? qBound<qint64>(80, rtt + 4 * variation, 2000) : 350;
+        const qint64 timeout = rtt ? qBound(qint64{80}, rtt + 4 * variation, qint64{2000}) : 350;
         int budget = 64;
         for (auto &frame : outgoing) {
             for (int i = 0; i < frame.sent; ++i) {
