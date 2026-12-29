@@ -11,6 +11,7 @@ Maui.InfoDialog {
     required property var registry
     required property var openFolder
     property bool localOnly: false
+    property Component localNetworkNotice
     property bool receiving: false
     property var session: null
     readonly property string phase: session ? session.state : "idle"
@@ -292,6 +293,13 @@ Maui.InfoDialog {
     }
 
     readonly property ActionGroup networkModes: ActionGroup {}
+
+    Loader {
+        Layout.fillWidth: true
+        sourceComponent: view.localNetworkNotice
+        active: view.visible && !view.internet
+        visible: !!item && item.enabled && (senderPanel.activeCode || pairingRow.visible)
+    }
 
     Maui.FlexSectionItem {
         Layout.fillWidth: true
