@@ -32,6 +32,9 @@ public:
     Q_INVOKABLE bool revoke(const QString &id);
     Q_INVOKABLE bool shareFolder(const QString &id, const QString &alias, const QUrl &folder, bool writable = false);
     Q_INVOKABLE bool unshareFolder(const QString &id, const QString &alias);
+    // Unscoped sessions are loopback-only. The host authorizes a specific network.
+    Q_INVOKABLE bool startOnNetwork(const QString &interfaceName, const QString &address, int prefix,
+                                    int tcpPort = 0, int discoveryPort = 40823);
     Q_INVOKABLE bool start(int tcpPort = 0, int discoveryPort = 40823);
     Q_INVOKABLE void stop();
     Q_INVOKABLE bool connectDevice(const QString &id, const QString &address = {}, int port = 0);

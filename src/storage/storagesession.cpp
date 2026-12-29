@@ -6,6 +6,9 @@
 #include <QFileInfo>
 #include "../ports_p.h"
 #include <sys/file.h>
+#ifdef Q_OS_LINUX
+#include <sys/socket.h>
+#endif
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
 #include <QSaveFile>
@@ -32,31 +35,21 @@ constexpr int Header = crypto_secretstream_xchacha20poly1305_HEADERBYTES;
 constexpr int Tag = crypto_secretstream_xchacha20poly1305_ABYTES;
 constexpr int Box = crypto_box_NONCEBYTES + crypto_box_MACBYTES;
 constexpr int BeaconSize = Box + 15 + crypto_box_PUBLICKEYBYTES;
-const QHostAddress group(u"239.255.77.84"_s);
 
 unsigned char *out(QByteArray &b) { return reinterpret_cast<unsigned char *>(b.data()); }
 const unsigned char *in(const QByteArray &b) { return reinterpret_cast<const unsigned char *>(b.constData()); }
 
-bool onLan(QHostAddress address)
+bool bindDevice(qintptr socket, const QNetworkInterface &nic)
 {
-    bool ipv4 = false;
-    const auto ip = address.toIPv4Address(&ipv4);
-    if (ipv4)
-        address = QHostAddress(ip);
-    if (address.isLoopback())
-        return true;
-    if (address.isNull() || address.isMulticast() || address == QHostAddress::Broadcast
-        || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6)
-        return false;
-    const auto interfaces = QNetworkInterface::allInterfaces();
-    for (const auto &nic : interfaces) {
-        if (!nic.flags().testFlag(QNetworkInterface::IsUp))
-            continue;
-        for (const auto &entry : nic.addressEntries())
-            if (entry.prefixLength() > 0 && address.isInSubnet(entry.ip(), entry.prefixLength()))
-                return true;
-    }
+    if (!nic.isValid())
+        return true; // Loopback only.
+#ifdef Q_OS_LINUX
+    const auto name = nic.name().toLocal8Bit();
+    return setsockopt(int(socket), SOL_SOCKET, SO_BINDTODEVICE, name.constData(), name.size() + 1) == 0;
+#else
+    Q_UNUSED(socket)
     return false;
+#endif
 }
 
 struct Identity {
@@ -213,6 +206,32 @@ struct StorageSession::Private : QObject {
     QVariantMap peers;
     QMap<QString, QVariantMap> discovered;
     QSet<Connection *> connections;
+    QNetworkInterface network;
+    QHostAddress local, group;
+    int prefix = 0;
+    QTimer monitor;
+
+    bool current() const
+    {
+        if (local.isLoopback())
+            return true;
+        const auto nic = QNetworkInterface::interfaceFromIndex(network.index());
+        if (!network.isValid() || nic.name() != network.name() || !nic.flags().testFlag(QNetworkInterface::IsUp)
+            || !nic.flags().testFlag(QNetworkInterface::IsRunning) || nic.flags().testFlag(QNetworkInterface::IsLoopBack))
+            return false;
+        for (const auto &entry : nic.addressEntries())
+            if (entry.ip() == local && entry.prefixLength() == prefix)
+                return true;
+        return false;
+    }
+
+    bool onLan(const QHostAddress &ip) const
+    {
+        return ip.protocol() == local.protocol() && !ip.isNull() && !ip.isMulticast()
+            && ip != QHostAddress::Broadcast && ip != QHostAddress::AnyIPv4 && ip != QHostAddress::AnyIPv6
+            && ip.isInSubnet(local, prefix) && current();
+    }
+
     QTcpServer server;
     QUdpSocket udp;
     QTimer timer;
@@ -221,11 +240,15 @@ struct StorageSession::Private : QObject {
 
     explicit Private(StorageSession *session) : owner(session)
     {
+        connect(&monitor, &QTimer::timeout, this, [this] {
+            if (!current())
+                owner->stop();
+        });
         retry.setInterval(2000);
         connect(&retry, &QTimer::timeout, session, &StorageSession::retryIdentity);
         connect(&server, &QTcpServer::newConnection, this, [this] {
             while (auto *socket = server.nextPendingConnection()) {
-                if (peers.isEmpty() || connections.size() >= 16 || !onLan(socket->peerAddress()))
+                if (socket->localAddress() != local || peers.isEmpty() || connections.size() >= 16 || !onLan(socket->peerAddress()))
                     socket->deleteLater();
                 else
                     attach(socket, {});
@@ -323,8 +346,11 @@ struct StorageSession::Private : QObject {
 
     void shutdown()
     {
+        monitor.stop();
         timer.stop();
         server.close();
+        while (server.hasPendingConnections())
+            delete server.nextPendingConnection();
         udp.close();
         discovered.clear();
         const auto copy = connections;
@@ -488,36 +514,27 @@ struct StorageSession::Private : QObject {
         qToBigEndian<qint64>(now, body.data() + 5);
         qToBigEndian<quint16>(server.serverPort(), body.data() + 13);
         body.append(identity.pub);
-        const auto interfaces = QNetworkInterface::allInterfaces();
-        for (const auto &nic : interfaces) {
-            if (!eligible(nic))
-                continue;
-            udp.setMulticastInterface(nic);
-            for (auto it = peers.cbegin(); it != peers.cend(); ++it) {
-                const auto packet = identity.seal(it.key(), body);
-                if (!packet.isEmpty())
-                    udp.writeDatagram(packet, group, discoveryPort);
+        if (!network.isValid() || !current())
+            return;
+        for (auto it = peers.cbegin(); it != peers.cend(); ++it) {
+            const auto packet = identity.seal(it.key(), body);
+            if (!packet.isEmpty()) {
+                QNetworkDatagram beacon(packet, group, discoveryPort);
+                beacon.setInterfaceIndex(network.index());
+                beacon.setSender(local, discoveryPort);
+                beacon.setHopLimit(1);
+                udp.writeDatagram(beacon);
             }
         }
-    }
-
-    static bool eligible(const QNetworkInterface &nic)
-    {
-        const auto flags = nic.flags();
-        if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning)
-            || flags.testFlag(QNetworkInterface::IsLoopBack) || !flags.testFlag(QNetworkInterface::CanMulticast))
-            return false;
-        for (const auto &entry : nic.addressEntries())
-            if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol)
-                return true;
-        return false;
     }
 
     void discover()
     {
         while (udp.hasPendingDatagrams()) {
             const auto packet = udp.receiveDatagram(BeaconSize + 1);
-            if (packet.data().size() != BeaconSize || !onLan(packet.senderAddress()))
+            if (packet.data().size() != BeaconSize
+                || (network.isValid() && packet.interfaceIndex() != uint(network.index()))
+                || !onLan(packet.senderAddress()))
                 continue;
             const auto now = QDateTime::currentSecsSinceEpoch();
             for (auto it = peers.cbegin(); it != peers.cend(); ++it) {
@@ -621,23 +638,51 @@ bool StorageSession::unshareFolder(const QString &id, const QString &alias)
 
 bool StorageSession::start(int tcpPort, int discoveryPort)
 {
+    return startOnNetwork({}, u"127.0.0.1"_s, 32, tcpPort, discoveryPort);
+}
+
+bool StorageSession::startOnNetwork(const QString &interfaceName, const QString &address, int prefix,
+                                    int tcpPort, int discoveryPort)
+{
     if (enabled() || !retryIdentity() || tcpPort < 0 || tcpPort > 65535
         || discoveryPort < 0 || discoveryPort > 65535)
         return false;
-    if (!Ports::listen(d->server, quint16(tcpPort), Ports::Storage))
+    d->network = interfaceName.isEmpty() ? QNetworkInterface{} : QNetworkInterface::interfaceFromName(interfaceName);
+    d->local = QHostAddress(address);
+    d->prefix = prefix;
+    const bool loopback = d->local.isLoopback();
+    const bool ipv6 = d->local.protocol() == QAbstractSocket::IPv6Protocol;
+    if (loopback ? (!interfaceName.isEmpty() || prefix != (ipv6 ? 128 : 32))
+                 : (interfaceName.isEmpty() || prefix < (ipv6 ? 64 : 8) || prefix > (ipv6 ? 128 : 32)
+                    || !d->current()))
+        return d->report(u"network"_s);
+
+    const auto bind = [&](quint16 port) { return d->server.listen(d->local, port); };
+    if (!(tcpPort ? bind(quint16(tcpPort)) : Ports::allocate(Ports::Storage, bind))
+        || !bindDevice(d->server.socketDescriptor(), d->network)) {
+        d->server.close();
         return d->report(u"listen"_s);
+    }
     d->report({});
+    if (!loopback)
+        d->monitor.start(1000);
     d->discoveryPort = quint16(discoveryPort);
+    d->group = QHostAddress(ipv6 ? u"ff02::4d53:53"_s : u"239.255.77.84"_s);
     bool joined = false;
-    if (discoveryPort && d->udp.bind(QHostAddress(QHostAddress::AnyIPv4), discoveryPort,
+    if (discoveryPort && d->udp.bind(loopback ? d->local : d->group, quint16(discoveryPort),
                                      QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
-        d->udp.setSocketOption(QAbstractSocket::MulticastTtlOption, 1);
-        const auto interfaces = QNetworkInterface::allInterfaces();
-        for (const auto &nic : interfaces)
-            if (Private::eligible(nic))
-                joined |= d->udp.joinMulticastGroup(group, nic);
-        d->timer.start(4000);
-        d->announce();
+        joined = loopback || (bindDevice(d->udp.socketDescriptor(), d->network)
+            && d->udp.joinMulticastGroup(d->group, d->network));
+        if (joined) {
+            if (!loopback) {
+                d->udp.setSocketOption(QAbstractSocket::MulticastTtlOption, 1);
+                d->udp.setMulticastInterface(d->network);
+            }
+            d->timer.start(4000);
+            d->announce();
+        } else {
+            d->udp.close();
+        }
     }
     if (discoveryPort && !joined)
         d->report(u"discovery"_s);
@@ -663,12 +708,18 @@ bool StorageSession::connectDevice(const QString &id, const QString &address, in
         if (c->id == id)
             return false;
     const auto endpoint = d->discovered.value(id);
-    const QHostAddress ip(address.isEmpty() ? endpoint.value(u"address"_s).toString() : address);
+    QHostAddress ip(address.isEmpty() ? endpoint.value(u"address"_s).toString() : address);
     if (address.isEmpty())
         port = endpoint.value(u"port"_s).toInt();
-    if (!onLan(ip) || port <= 0 || port > 65535)
+    if (!d->onLan(ip) || port <= 0 || port > 65535)
         return false;
+    if (ip.protocol() == QAbstractSocket::IPv6Protocol && ip.isLinkLocal())
+        ip.setScopeId(d->network.name());
     auto *socket = new QTcpSocket;
+    if (!socket->bind(d->local, 0) || !bindDevice(socket->socketDescriptor(), d->network)) {
+        delete socket;
+        return false;
+    }
     d->attach(socket, id);
     socket->connectToHost(ip, quint16(port));
     Q_EMIT devicesChanged();

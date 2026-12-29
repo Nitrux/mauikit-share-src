@@ -180,6 +180,27 @@ private slots:
         QVERIFY(!QFileInfo::exists(root.filePath(u"item"_s)));
     }
 
+    void networkScope()
+    {
+        QCoreApplication::setApplicationName(u"network-scope"_s);
+        StorageSession local;
+        QVERIFY(!local.startOnNetwork(u"missing-test-interface"_s, u"192.0.2.1"_s, 24));
+        QVERIFY(!local.startOnNetwork({}, u"0.0.0.0"_s, 0));
+        QVERIFY(!local.startOnNetwork({}, u"::"_s, 0));
+        QVERIFY(!local.startOnNetwork({}, u"127.0.0.1"_s, 8));
+        QVERIFY(!local.enabled());
+        QCOMPARE(local.startupError(), u"network"_s);
+        QVERIFY(local.start(0, 0));
+        QVERIFY(!local.startOnNetwork({}, u"::1"_s, 128, 0, 0));
+        local.stop();
+        QVERIFY(!local.enabled());
+        QTcpServer check;
+        if (check.listen(QHostAddress::LocalHostIPv6)) {
+            QVERIFY(local.startOnNetwork({}, u"::1"_s, 128, 0, 0));
+            local.stop();
+        }
+    }
+
     void discovery()
     {
         QCoreApplication::setApplicationName(u"discovery"_s);
@@ -242,6 +263,13 @@ private slots:
         QVERIFY(QFile::link(outside.path(), root.filePath(u"escape"_s)));
         QVERIFY(a.start(0, 0));
         QVERIFY(b.start(0, 0));
+        QVERIFY(!a.connectDevice(bid, u"192.0.2.1"_s, b.port()));
+        QVERIFY(!a.connectDevice(bid, u"::1"_s, b.port()));
+        QVERIFY(a.connectDevice(bid, u"127.0.0.1"_s, b.port()));
+        QTRY_VERIFY(connected(a) && connected(b));
+        a.stop();
+        QTRY_VERIFY(!connected(a) && !connected(b));
+        QVERIFY(a.start(0, 0));
         QVERIFY(a.connectDevice(bid, u"127.0.0.1"_s, b.port()));
         QVERIFY(a.devices().first().toMap().value(u"connecting"_s).toBool());
         QTRY_VERIFY(connected(a) && connected(b));
