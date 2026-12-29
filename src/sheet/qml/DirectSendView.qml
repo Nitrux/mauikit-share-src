@@ -306,11 +306,13 @@ Maui.InfoDialog {
         label2.verticalAlignment: Text.AlignTop
     }
 
-    RowLayout {
+    GridLayout {
         id: pairingRow
+        columns: view.useInvitation ? 2 : 1
+        rowSpacing: Maui.Style.space.medium
+        columnSpacing: Maui.Style.space.small
         Layout.fillWidth: true
         visible: view.receiving && (!view.session || (view.exchanging && !view.returnLink))
-        spacing: Maui.Style.space.small
 
         Maui.TextField {
             id: invitationInput
@@ -330,60 +332,71 @@ Maui.InfoDialog {
             Accessible.name: qsTr("Pairing code")
             inputMethodHints: Qt.ImhPreferLowercase | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
             font.family: Maui.Style.monospacedFont.family
-            // Four digits, two separators and two words of up to eleven letters.
+            font.pointSize: Maui.Style.fontSizes.big
+            font.weight: Font.DemiBold
+            // Keep one editable value for typing, selection and paste.
             maximumLength: 28
-            TextMetrics {
-                id: glyph
-                font.family: Maui.Style.monospacedFont.family
-                text: "0"
+            background: null
+            readonly property bool legacy: /^[1-9][0-9]{3}-[a-z]{3,11}-[a-z]{3,11}$/i.test(text)
+            readonly property bool complete: legacy || /^[1-9][0-9]{3}[a-z]{8}$/i.test(text)
+            readonly property string code: legacy ? text : text.slice(0, 4) + "-" + text.slice(4, 8) + "-" + text.slice(8)
+            color: legacy ? Maui.Theme.textColor : "transparent"
+            selectionColor: legacy ? Maui.Theme.highlightColor : "transparent"
+            selectedTextColor: legacy ? Maui.Theme.highlightedTextColor : "transparent"
+            cursorDelegate: Item {}
+            Layout.preferredHeight: Maui.Style.rowHeight
+            Layout.topMargin: Maui.Style.space.small
+            Layout.bottomMargin: Maui.Style.space.small
+            validator: RegularExpressionValidator {
+                regularExpression: /[0-9]{0,4}[a-z]{0,8}|\s*[0-9]{4}[- ]?[a-z]{0,4}[- ]?[a-z]{0,4}\s*|\s*[0-9]{4}[- ][a-z]{3,11}[- ][a-z]{3,11}\s*/i
             }
-            font.letterSpacing: Math.max(Maui.Style.space.tiny,
-                Math.min(Maui.Style.space.medium, (width - leftPadding - rightPadding) / slotsCount - glyph.advanceWidth))
-            font.capitalization: Font.AllLowercase
-            readonly property bool complete: /^[1-9][0-9]{3}-[a-z]{3,11}-[a-z]{3,11}$/i.test(text)
-            readonly property int wordBreak: text.indexOf("-", 5)
-            readonly property int separator: Math.max(8, wordBreak < 0 ? length : wordBreak)
-            readonly property int slotsCount: Math.max(separator + 4, length)
             onTextEdited: {
-                const normalized = text.replace(/^\s+|[\r\n]+$/g, "").replace(/\s+/g, "-").replace(/^([0-9]{4})([a-z])/i, "$1-$2")
+                const input = text.trim().toLowerCase().replace(/\s+/g, "-")
+                const keepSeparators = /^\d{4}-[a-z]{3,11}-[a-z]{3,11}$/.test(input)
+                    && !/^\d{4}-[a-z]{4}-[a-z]{4}$/.test(input)
+                const normalized = keepSeparators ? input : input.replace(/-/g, "")
                 if (normalized !== text) {
                     const position = cursorPosition + normalized.length - length
                     text = normalized
-                    cursorPosition = position
+                    cursorPosition = Math.max(0, position)
                 }
             }
             onAccepted: if (connectButton.visible && connectButton.enabled) connectButton.click()
 
-            // A single editable value keeps paste, selection and cursor movement intact.
-            background: Item {
-                clip: true
-                width: pairing.width - pairing.rightPadding
-                implicitHeight: Maui.Style.rowHeight
-                TextMetrics {
-                    id: metrics
-                    text: "0"
-                    font: pairing.font
-                }
-                Row {
-                    readonly property real pitch: metrics.advanceWidth
-                    x: pairing.cursorRectangle.x - pairing.cursorPosition * pitch - pairing.font.letterSpacing / 2
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Maui.Style.space.tiny
-                    Repeater {
-                        model: pairing.slotsCount
-                        delegate: Rectangle {
-                            required property int index
-                            readonly property bool separator: index === 4 || index === pairing.separator
-                            width: parent.pitch - parent.spacing
-                            height: pairing.height
-                            radius: Maui.Style.radiusV
-                            color: separator ? "transparent" : Maui.Theme.alternateBackgroundColor
-                            border.color: !separator && pairing.activeFocus && index === pairing.cursorPosition
-                                ? Maui.Theme.highlightColor : "transparent"
-                            Label {
-                                anchors.centerIn: parent
-                                visible: parent.separator && parent.index >= pairing.length
-                                text: "-"
+            Row {
+                id: cells
+                visible: !pairing.legacy
+                anchors.centerIn: parent
+                spacing: Maui.Style.space.tiny
+                readonly property real room: pairing.width - 2 * (Maui.Style.rowHeight + Maui.Style.space.medium)
+                readonly property real size: Math.min(Maui.Style.rowHeight, (room - 13 * spacing) / 13)
+
+                Repeater {
+                    model: 14
+                    delegate: Rectangle {
+                        required property int index
+                        readonly property bool separator: index === 4 || index === 9
+                        readonly property int position: index - Math.floor(index / 5)
+                        readonly property bool selected: position >= pairing.selectionStart && position < pairing.selectionEnd
+                        width: separator ? cells.size / 2 : cells.size
+                        height: Maui.Style.rowHeight
+                        radius: Maui.Style.space.small
+                        color: selected && !separator ? Maui.Theme.highlightColor : "transparent"
+                        border.color: separator ? "transparent"
+                            : pairing.activeFocus && position === Math.min(11, pairing.cursorPosition) ? Maui.Theme.highlightColor
+                            : Qt.alpha(Maui.Theme.textColor, 0.45)
+
+                        Label {
+                            anchors.centerIn: parent
+                            font: pairing.font
+                            text: parent.separator ? "-" : pairing.text.charAt(parent.position)
+                            color: parent.selected && !parent.separator ? Maui.Theme.highlightedTextColor : Maui.Theme.textColor
+                        }
+
+                        TapHandler {
+                            onTapped: {
+                                pairing.forceActiveFocus()
+                                pairing.cursorPosition = Math.min(parent.position, pairing.length)
                             }
                         }
                     }
@@ -393,6 +406,7 @@ Maui.InfoDialog {
 
         Button {
             id: connectButton
+            Layout.fillWidth: !view.useInvitation
             visible: !view.internet || !manual.checked
             enabled: !view.session && (view.useInvitation ? invitationInput.text.trim().startsWith("fling://")
                 : pairing.complete && (!manual.checked || endpoint.text.trim().length > 0))
@@ -407,7 +421,7 @@ Maui.InfoDialog {
             onClicked: {
                 view.alert("", 0)
                 view.session = view.receiver.createObject(view, {
-                    code: view.useInvitation ? invitationInput.text.trim() : pairing.text,
+                    code: view.useInvitation ? invitationInput.text.trim() : pairing.code,
                     manualPeerAddress: manual.checked && !view.internet ? endpoint.text.trim() : ""
                 })
                 view.session.start()
@@ -703,7 +717,7 @@ Maui.InfoDialog {
                     if (view.receiving) {
                         view.returnLink = ""
                         replyInput.clear()
-                        view.session = view.receiver.createObject(view, {code: pairing.text.trim(), returning: true})
+                        view.session = view.receiver.createObject(view, {code: pairing.code, returning: true})
                         view.session.startReturn(server)
                     } else {
                         view.session.connectReturn(returnInput.text.trim(), server)

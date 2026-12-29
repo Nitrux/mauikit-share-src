@@ -344,7 +344,7 @@ bool LanSession::listen(const QString &code, quint16 lanPort)
         d->stop(State::Failed);
         return false;
     }
-    const auto word = [] { return words().at(randombytes_uniform(1024)); };
+    const auto word = [] { return words().at(randombytes_uniform(words().size())); };
     if (!d->setup(code.isEmpty() ? QString::number(1000 + randombytes_uniform(9000)) + u'-' + word() + u'-' + word() : code))
         return false;
     d->listenPort = lanPort;

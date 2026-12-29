@@ -112,7 +112,9 @@ private slots:
         auto list = words();
         QCOMPARE(list.size(), 1024);
         QCOMPARE(list.removeDuplicates(), 0);
-        QVERIFY(!list.contains(QString()));
+        for (const auto &word : list)
+            QCOMPARE(word.size(), 4);
+        QVERIFY(normalizeCode(u"1305-moon-star"_s, true));
         const auto code = normalizeCode(u" 482 - COPPER - Lantern "_s, false);
         QVERIFY(code.has_value());
         QCOMPARE(*code, u"482-copper-lantern"_s);

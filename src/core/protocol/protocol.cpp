@@ -84,9 +84,18 @@ bool containedPath(const QString &stagingRoot, const QString &path)
 const QStringList &words()
 {
     static const auto list = QString::fromLatin1(
-#include "words.inc"
+#include "fourletterwords.inc"
     ).split(u' ');
     return list;
+}
+
+// Accept codes from senders using the original variable-length vocabulary.
+static bool validWord(const QString &word)
+{
+    static const auto legacy = QString::fromLatin1(
+#include "words.inc"
+    ).split(u' ');
+    return words().contains(word) || legacy.contains(word);
 }
 
 std::optional<QString> normalizeCode(const QString &input, bool offline)
@@ -98,7 +107,7 @@ std::optional<QString> normalizeCode(const QString &input, bool offline)
         part = part.trimmed();
     const int room = parts[0].toInt();
     if (room < (offline ? 1000 : 100) || room > 9999 || QString::number(room) != parts[0]
-        || !words().contains(parts[1]) || !words().contains(parts[2]))
+        || !validWord(parts[1]) || !validWord(parts[2]))
         return {};
     return parts.join(u'-');
 }
