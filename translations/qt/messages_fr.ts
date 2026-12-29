@@ -12,12 +12,8 @@
         <translation>Internet</translation>
     </message>
     <message>
-        <source>Only accept invitations from someone you trust.</source>
-        <translation>Acceptez uniquement les invitations de personnes de confiance.</translation>
-    </message>
-    <message>
-        <source>Paste a Fling invitation</source>
-        <translation>Collez une invitation Fling</translation>
+        <source>Only accept codes or invitations from someone you trust.</source>
+        <translation>Acceptez uniquement les codes ou invitations de personnes de confiance.</translation>
     </message>
     <message>
         <source>Pairing code</source>
@@ -28,16 +24,8 @@
         <translation>Ne partagez cette invitation qu’avec des personnes de confiance.</translation>
     </message>
     <message>
-        <source>No public address found. Try a reverse connection.</source>
-        <translation>Aucune adresse publique trouvée. Essayez une connexion inversée.</translation>
-    </message>
-    <message>
-        <source>Reverse connection</source>
-        <translation>Connexion inversée</translation>
-    </message>
-    <message>
-        <source>Paste the recipient’s return invitation.</source>
-        <translation>Collez l’invitation de retour du destinataire.</translation>
+        <source>Share the code, then paste the recipient’s return invitation.</source>
+        <translation>Partagez le code, puis collez l’invitation de retour du destinataire.</translation>
     </message>
     <message>
         <source>Enter the sender’s address and port.</source>
@@ -106,10 +94,6 @@
     <message>
         <source>Could not connect directly. A firewall or carrier NAT may be blocking the connection.</source>
         <translation>Connexion directe impossible. Un pare-feu ou le NAT de l’opérateur bloque peut-être la connexion.</translation>
-    </message>
-    <message>
-        <source>Internet sharing unavailable</source>
-        <translation>Partage par Internet indisponible</translation>
     </message>
     <message>
         <source>Fling couldn’t find a public address. Share the code with someone on the same local network.</source>
@@ -315,10 +299,6 @@
         <translation>Collez la réponse de l’expéditeur</translation>
     </message>
     <message>
-        <source>Enter the sender’s code above to create a return invitation.</source>
-        <translation>Saisissez le code de l’expéditeur ci-dessus pour créer une invitation en retour.</translation>
-    </message>
-    <message>
         <source>Share an address or paste the recipient’s return invitation.</source>
         <translation>Partagez une adresse ou collez l’invitation renvoyée par le destinataire.</translation>
     </message>
@@ -327,24 +307,12 @@
         <translation>Collez une invitation en retour</translation>
     </message>
     <message>
-        <source>Use a STUN server</source>
-        <translation>Utiliser un serveur STUN</translation>
+        <source>Set a STUN server in advanced settings for this invitation.</source>
+        <translation>Configurez un serveur STUN dans les paramètres avancés pour cette invitation.</translation>
     </message>
     <message>
-        <source>STUN server (host:port)</source>
-        <translation>Serveur STUN (hôte:port)</translation>
-    </message>
-    <message>
-        <source>External address discovery</source>
-        <translation>Détection de l’adresse externe</translation>
-    </message>
-    <message>
-        <source>The STUN server sees your IP address. Files go directly to the other device.</source>
-        <translation>Le serveur STUN voit votre adresse IP. Les fichiers sont envoyés directement à l’autre appareil.</translation>
-    </message>
-    <message>
-        <source>Create return invitation</source>
-        <translation>Créer une invitation en retour</translation>
+        <source>Create invitation</source>
+        <translation>Créer une invitation</translation>
     </message>
     <message>
         <source>Connect to recipient</source>

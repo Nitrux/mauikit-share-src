@@ -12,12 +12,8 @@
         <translation>Internet</translation>
     </message>
     <message>
-        <source>Only accept invitations from someone you trust.</source>
-        <translation>Only accept invitations from someone you trust.</translation>
-    </message>
-    <message>
-        <source>Paste a Fling invitation</source>
-        <translation>Paste a Fling invitation</translation>
+        <source>Only accept codes or invitations from someone you trust.</source>
+        <translation>Only accept codes or invitations from someone you trust.</translation>
     </message>
     <message>
         <source>Pairing code</source>
@@ -28,16 +24,8 @@
         <translation>Only share this invitation with someone you trust.</translation>
     </message>
     <message>
-        <source>No public address found. Try a reverse connection.</source>
-        <translation>No public address found. Try a reverse connection.</translation>
-    </message>
-    <message>
-        <source>Reverse connection</source>
-        <translation>Reverse connection</translation>
-    </message>
-    <message>
-        <source>Paste the recipient’s return invitation.</source>
-        <translation>Paste the recipient’s return invitation.</translation>
+        <source>Share the code, then paste the recipient’s return invitation.</source>
+        <translation>Share the code, then paste the recipient’s return invitation.</translation>
     </message>
     <message>
         <source>Enter the sender’s address and port.</source>
@@ -106,10 +94,6 @@
     <message>
         <source>Could not connect directly. A firewall or carrier NAT may be blocking the connection.</source>
         <translation>Could not connect directly. A firewall or carrier NAT may be blocking the connection.</translation>
-    </message>
-    <message>
-        <source>Internet sharing unavailable</source>
-        <translation>Internet sharing unavailable</translation>
     </message>
     <message>
         <source>Fling couldn’t find a public address. Share the code with someone on the same local network.</source>
@@ -315,10 +299,6 @@
         <translation>Paste the sender’s reply</translation>
     </message>
     <message>
-        <source>Enter the sender’s code above to create a return invitation.</source>
-        <translation>Enter the sender’s code above to create a return invitation.</translation>
-    </message>
-    <message>
         <source>Share an address or paste the recipient’s return invitation.</source>
         <translation>Share an address or paste the recipient’s return invitation.</translation>
     </message>
@@ -327,24 +307,12 @@
         <translation>Paste a return invitation</translation>
     </message>
     <message>
-        <source>Use a STUN server</source>
-        <translation>Use a STUN server</translation>
+        <source>Set a STUN server in advanced settings for this invitation.</source>
+        <translation>Set a STUN server in advanced settings for this invitation.</translation>
     </message>
     <message>
-        <source>STUN server (host:port)</source>
-        <translation>STUN server (host:port)</translation>
-    </message>
-    <message>
-        <source>External address discovery</source>
-        <translation>External address discovery</translation>
-    </message>
-    <message>
-        <source>The STUN server sees your IP address. Files go directly to the other device.</source>
-        <translation>The STUN server sees your IP address. Files go directly to the other device.</translation>
-    </message>
-    <message>
-        <source>Create return invitation</source>
-        <translation>Create return invitation</translation>
+        <source>Create invitation</source>
+        <translation>Create invitation</translation>
     </message>
     <message>
         <source>Connect to recipient</source>

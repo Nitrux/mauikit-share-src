@@ -21,13 +21,16 @@ Maui.InfoDialog {
     readonly property string phase: session ? session.state : "idle"
 
     readonly property bool internet: !localOnly && internetAction.checked
-    readonly property bool useInvitation: internet && !manual.checked
+    property string stunServer: ""
+    readonly property bool needsReturn: internet && !receiving && !!session
+        && session.invitationStatus === "unavailable"
+    readonly property bool useInvitation: internet && !needsReturn
     onInternetChanged: {
         listener = null
         manual.checked = false
         view.alert("", 0)
         if (internet && senderPanel.activeCode)
-            session.checkInternet()
+            session.testDirectConnection()
     }
 
     property string returnLink: ""
@@ -58,8 +61,6 @@ Maui.InfoDialog {
         returnLink = ""
         returnInput.clear()
         replyInput.clear()
-        stunServer.clear()
-        useStun.checked = false
         if (session) {
             session.cancel()
             session.destroy()
@@ -95,18 +96,30 @@ Maui.InfoDialog {
             pairingTimeout: 300
             property bool preparing: false
             property string invitationStatus: "checking"
+            function testDirectConnection() {
+                invitationStatus = "checking"
+                checkInternet()
+            }
+
             onStateChanged: {
                 if (state === "waiting" && view.internet)
-                    checkInternet()
+                    testDirectConnection()
             }
-            onInternetChecked: available => invitationStatus = available ? "available" : "unavailable"
+            onInternetChecked: available => {
+                if (view.session !== sending || state !== "waiting" || !view.internet)
+                    return
+                invitationStatus = available ? "available" : "unavailable"
+            }
             onInvitationReady: invitation => {
                 preparing = false
-                if (view.session !== sending || state !== "waiting" || !view.opened)
+                if (view.session !== sending || state !== "waiting" || !view.opened || !view.useInvitation)
                     return
-                if (invitation && view.internet)
-                    Maui.Handy.copyToClipboard({"text": invitation}, false)
-                invitationStatus = invitation ? "copied" : "unavailable"
+                if (!invitation) {
+                    invitationStatus = "unavailable"
+                    return
+                }
+                Maui.Handy.copyToClipboard({"text": invitation}, false)
+                invitationStatus = "copied"
             }
             localOnly: view.localOnly
             onFinished: view.registry.completed()
@@ -128,7 +141,6 @@ Maui.InfoDialog {
     readonly property Component receiver: Component {
         Direct.ReceiveSession {
             id: attempt
-            property bool returning: false
             localOnly: view.localOnly
             onFailed: reason => {
                 if (view.session !== attempt)
@@ -160,7 +172,7 @@ Maui.InfoDialog {
                     view.alert(qsTr("Could not connect directly. A firewall or carrier NAT may be blocking the connection."), 2)
                     return
                 }
-                if (unavailable)
+                if (unavailable && !view.internet)
                     manual.checked = true
                 view.alert(qsTr("Could not connect. Check the pairing code and connection details, then try again."), 2)
             }
@@ -332,7 +344,7 @@ Maui.InfoDialog {
         flat: false
         iconSource: "emblem-warning"
         label1.text: qsTr("Receive safely")
-        label2.text: view.useInvitation ? qsTr("Only accept invitations from someone you trust.")
+        label2.text: view.useInvitation ? qsTr("Only accept codes or invitations from someone you trust.")
                                         : qsTr("Only enter a code from someone you trust.")
         label2.wrapMode: Text.Wrap
         label2.verticalAlignment: Text.AlignTop
@@ -351,7 +363,17 @@ Maui.InfoDialog {
             Layout.fillWidth: true
             visible: view.useInvitation
             readOnly: !!view.session
-            placeholderText: qsTr("Paste a Fling invitation")
+            placeholderText: qsTr("Pairing code or invitation")
+            inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+            readonly property string value: text.trim()
+            readonly property bool invitation: value.startsWith("fling://")
+            readonly property string code: {
+                const input = value.toLowerCase().replace(/\s+/g, "-")
+                if (/^[1-9][0-9]{3}-[a-z]{3,11}-[a-z]{3,11}$/.test(input))
+                    return input
+                const parts = /^([1-9][0-9]{3})-?([a-z]{4})-?([a-z]{4})$/.exec(input)
+                return parts ? parts.slice(1).join("-") : ""
+            }
             onAccepted: if (connectButton.enabled) connectButton.click()
             Accessible.name: placeholderText
         }
@@ -439,21 +461,28 @@ Maui.InfoDialog {
         Button {
             id: connectButton
             Layout.fillWidth: !view.useInvitation
-            visible: !view.internet || !manual.checked
-            enabled: !view.session && (view.useInvitation ? invitationInput.text.trim().startsWith("fling://")
+            readonly property bool createInvitation: view.internet && invitationInput.code.length > 0
+            enabled: !view.session && (view.internet ? invitationInput.invitation || createInvitation
                 : pairing.complete && (!manual.checked || endpoint.text.trim().length > 0))
-            text: qsTr("Connect")
+            text: createInvitation ? qsTr("Create invitation") : qsTr("Connect")
             Maui.Controls.status: Maui.Controls.Positive
             contentItem: ActionOperationLabel {
                 text: connectButton.text
                 textFont: connectButton.font
                 textColor: connectButton.icon.color
-                busy: pairingRow.visible && view.exchanging && !view.session.returning
+                busy: pairingRow.visible && view.exchanging
             }
             onClicked: {
                 view.alert("", 0)
+                if (createInvitation) {
+                    view.returnLink = ""
+                    replyInput.clear()
+                    view.session = view.receiver.createObject(view, {code: invitationInput.code})
+                    view.session.startReturn(view.stunServer.trim())
+                    return
+                }
                 view.session = view.receiver.createObject(view, {
-                    code: view.useInvitation ? invitationInput.text.trim() : pairing.code,
+                    code: view.internet ? invitationInput.value : pairing.code,
                     manualPeerAddress: manual.checked && !view.internet ? endpoint.text.trim() : ""
                 })
                 view.session.start()
@@ -636,14 +665,11 @@ Maui.InfoDialog {
         readonly property string status: senderPanel.activeCode && view.useInvitation && view.session ? view.session.invitationStatus : ""
         Layout.fillWidth: true
         Layout.topMargin: senderPanel.spacing - view.spacing
-        visible: status === "copied" || status === "unavailable"
+        visible: status === "copied"
         flat: false
-        iconSource: status === "copied" ? "emblem-default" : "emblem-warning"
-        label1.text: status === "copied" ? qsTr("Invitation copied.") : qsTr("Internet sharing unavailable")
+        iconSource: "emblem-default"
+        label1.text: qsTr("Invitation copied.")
         label1.wrapMode: Text.Wrap
-        label2.text: status === "unavailable" ? qsTr("No public address found. Try a reverse connection.") : ""
-        label2.wrapMode: Text.Wrap
-        label2.verticalAlignment: Text.AlignTop
     }
 
     Button {
@@ -656,7 +682,8 @@ Maui.InfoDialog {
     Rectangle {
         Layout.fillWidth: true
         Layout.topMargin: senderPanel.visible && !invitationFeedback.visible ? senderPanel.spacing - view.spacing : 0
-        visible: view.receiving ? pairingRow.visible
+        visible: view.internet ? (view.needsReturn && senderPanel.activeCode)
+            : view.receiving ? pairingRow.visible
             : senderPanel.expired || (senderPanel.activeCode && (!view.localOnly || senderPanel.endpoints.length > 0))
         enabled: view.receiving ? !view.session : !senderPanel.expired && !(view.session && view.session.preparing)
         color: Maui.Theme.alternateBackgroundColor
@@ -674,17 +701,16 @@ Maui.InfoDialog {
                 Layout.fillWidth: true
                 flat: true
                 id: manualHeader
-                label1.text: view.internet ? qsTr("Reverse connection") : qsTr("Manual connection")
+                label1.text: view.internet ? qsTr("Return invitation") : qsTr("Manual connection")
                 label1.wrapMode: Text.Wrap
-                label2.text: view.internet
-                    ? (view.receiving ? qsTr("Enter the sender’s code above to create a return invitation.")
-                                      : qsTr("Paste the recipient’s return invitation."))
+                label2.text: view.internet ? qsTr("Share the code, then paste the recipient’s return invitation.")
                     : (view.receiving ? qsTr("Enter the sender’s address and port.")
                                       : qsTr("Share an address along with the code."))
                 label2.wrapMode: Text.Wrap
                 label2.verticalAlignment: Text.AlignTop
                 template.content: Switch {
                     id: manual
+                    visible: !view.internet
                     onCheckedChanged: if (!checked) moreAddresses.checked = false
                     Accessible.name: manualHeader.label1.text
                     Accessible.description: manualHeader.label2.text
@@ -701,69 +727,30 @@ Maui.InfoDialog {
 
             RowLayout {
                 Layout.fillWidth: true
-                visible: manual.checked && !view.receiving && view.internet
+                visible: view.needsReturn
                 spacing: detailsSection.spacing
 
                 Maui.TextField {
                     id: returnInput
                     Layout.fillWidth: true
                     placeholderText: qsTr("Paste a return invitation")
+                    readonly property string value: text.trim()
+                    readonly property bool udp: value.startsWith("fling-udp://")
+                    onAccepted: if (returnButton.enabled) returnButton.click()
                 }
 
                 Button {
+                    id: returnButton
                     text: qsTr("Connect")
-                    enabled: returnInput.text.trim().length > 0
-                        && (!stunServer.visible || stunServer.text.trim().length > 0)
+                    enabled: returnInput.value.startsWith("fling-return://") || returnInput.udp
                     onClicked: {
                         view.alert("", 0)
-                        view.session.connectReturn(returnInput.text.trim(), stunServer.visible ? stunServer.text.trim() : "")
+                        if (returnInput.udp && !view.stunServer.trim()) {
+                            view.alert(qsTr("Set a STUN server in advanced settings for this invitation."), 2)
+                            return
+                        }
+                        view.session.connectReturn(returnInput.value, returnInput.udp ? view.stunServer.trim() : "")
                     }
-                }
-            }
-
-            CheckBox {
-                id: useStun
-                visible: manual.checked && view.receiving && view.internet
-                text: qsTr("Use a STUN server")
-            }
-
-            Maui.TextField {
-                id: stunServer
-                Layout.fillWidth: true
-                visible: manual.checked && view.internet
-                    && (view.receiving ? useStun.checked : returnInput.text.trim().startsWith("fling-udp://"))
-                placeholderText: qsTr("STUN server (host:port)")
-            }
-
-            Maui.FlexSectionItem {
-                Layout.fillWidth: true
-                visible: stunServer.visible
-                flat: false
-                iconSource: "emblem-warning"
-                label1.text: qsTr("External address discovery")
-                label2.text: qsTr("The STUN server sees your IP address. Files go directly to the other device.")
-                label2.wrapMode: Text.Wrap
-            }
-
-            Button {
-                Layout.alignment: Qt.AlignHCenter
-                visible: manual.checked && view.receiving && view.internet
-                id: returnButton
-                text: qsTr("Create return invitation")
-                contentItem: ActionOperationLabel {
-                    text: returnButton.text
-                    textFont: returnButton.font
-                    textColor: returnButton.icon.color
-                    busy: pairingRow.visible && view.exchanging && view.session.returning
-                }
-                enabled: pairing.complete && (!stunServer.visible || stunServer.text.trim().length > 0)
-                onClicked: {
-                    view.alert("", 0)
-                    const server = stunServer.visible ? stunServer.text.trim() : ""
-                    view.returnLink = ""
-                    replyInput.clear()
-                    view.session = view.receiver.createObject(view, {code: pairing.code, returning: true})
-                    view.session.startReturn(server)
                 }
             }
 

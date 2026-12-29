@@ -12,12 +12,8 @@
         <translation>互联网</translation>
     </message>
     <message>
-        <source>Only accept invitations from someone you trust.</source>
-        <translation>仅接受来自可信任人员的邀请。</translation>
-    </message>
-    <message>
-        <source>Paste a Fling invitation</source>
-        <translation>粘贴 Fling 邀请</translation>
+        <source>Only accept codes or invitations from someone you trust.</source>
+        <translation>仅接受来自可信人员的配对码或邀请。</translation>
     </message>
     <message>
         <source>Pairing code</source>
@@ -28,16 +24,8 @@
         <translation>仅与信任的人分享此邀请。</translation>
     </message>
     <message>
-        <source>No public address found. Try a reverse connection.</source>
-        <translation>未找到公网地址。请尝试反向连接。</translation>
-    </message>
-    <message>
-        <source>Reverse connection</source>
-        <translation>反向连接</translation>
-    </message>
-    <message>
-        <source>Paste the recipient’s return invitation.</source>
-        <translation>粘贴接收方的返回邀请。</translation>
+        <source>Share the code, then paste the recipient’s return invitation.</source>
+        <translation>分享配对码，然后粘贴接收方发回的邀请。</translation>
     </message>
     <message>
         <source>Enter the sender’s address and port.</source>
@@ -106,10 +94,6 @@
     <message>
         <source>Could not connect directly. A firewall or carrier NAT may be blocking the connection.</source>
         <translation>无法直接连接。防火墙或运营商的 NAT 可能阻止了连接。</translation>
-    </message>
-    <message>
-        <source>Internet sharing unavailable</source>
-        <translation>无法通过互联网分享</translation>
     </message>
     <message>
         <source>Fling couldn’t find a public address. Share the code with someone on the same local network.</source>
@@ -314,10 +298,6 @@
         <translation>粘贴发送方的回复</translation>
     </message>
     <message>
-        <source>Enter the sender’s code above to create a return invitation.</source>
-        <translation>在上方输入发送方的配对码以创建反向邀请。</translation>
-    </message>
-    <message>
         <source>Share an address or paste the recipient’s return invitation.</source>
         <translation>分享地址或粘贴接收方的反向邀请。</translation>
     </message>
@@ -326,24 +306,12 @@
         <translation>粘贴反向邀请</translation>
     </message>
     <message>
-        <source>Use a STUN server</source>
-        <translation>使用 STUN 服务器</translation>
+        <source>Set a STUN server in advanced settings for this invitation.</source>
+        <translation>请在高级设置中为此邀请配置 STUN 服务器。</translation>
     </message>
     <message>
-        <source>STUN server (host:port)</source>
-        <translation>STUN 服务器（主机:端口）</translation>
-    </message>
-    <message>
-        <source>External address discovery</source>
-        <translation>外部地址探测</translation>
-    </message>
-    <message>
-        <source>The STUN server sees your IP address. Files go directly to the other device.</source>
-        <translation>STUN 服务器可以看到您的 IP 地址。文件直接发送至对方设备。</translation>
-    </message>
-    <message>
-        <source>Create return invitation</source>
-        <translation>创建反向邀请</translation>
+        <source>Create invitation</source>
+        <translation>创建邀请</translation>
     </message>
     <message>
         <source>Connect to recipient</source>
