@@ -6,6 +6,14 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QSignalSpy>
+#include <QFile>
+#include <QProcess>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
+#include <QSslConfiguration>
+#include <QSslCertificate>
+#include <QSslSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <QUdpSocket>
@@ -58,6 +66,88 @@ private slots:
         QCOMPARE(session->property("deviceId").toString().size(), 64);
         QCOMPARE(session->property("sharedId"), session->property("deviceId"));
     }
+
+#ifdef RELAY_PATH
+    void syncSnapshots()
+    {
+        if (QStandardPaths::findExecutable(u"openssl"_s).isEmpty() || !QSslSocket::supportsSsl())
+            QSKIP("Local relay test requires OpenSSL and Qt TLS");
+
+        QCoreApplication::setApplicationName(u"sync-a"_s);
+        StorageSession a;
+        QCoreApplication::setApplicationName(u"sync-b"_s);
+        auto b = std::make_unique<StorageSession>();
+        const auto aid = a.deviceId(), bid = b->deviceId();
+        QVERIFY(!a.sync()->enabled());
+        QVERIFY(!a.sync()->start(u"127.0.0.1"_s, 8443, QString(64, u'a'), {bid}));
+        QVERIFY(a.authorize(bid, u"B"_s));
+        QVERIFY(b->authorize(aid, u"A"_s));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto cert = dir.filePath("test.pem"), key = dir.filePath("key.pem");
+        QCOMPARE(QProcess::execute("openssl", {"req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                                                "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext",
+                                                "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert}), 0);
+        const QString tokenA(64, u'a'), tokenB(64, u'b');
+        QFile tokens(dir.filePath("tokens.json"));
+        QVERIFY(tokens.open(QIODevice::WriteOnly));
+        QVERIFY(tokens.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+        QVERIFY(tokens.write(QJsonDocument(QJsonObject{{aid, tokenA}, {bid, tokenB}}).toJson()) > 0);
+        tokens.close();
+        QProcess relay;
+        auto start = [&](int port) {
+            relay.start(QString::fromUtf8(RELAY_PATH), {"--port", QString::number(port), "--cert", cert, "--key", key,
+                        "--tokens", tokens.fileName(), "--database", dir.filePath("snapshots.sqlite")});
+            return relay.waitForReadyRead(10000) ? relay.readLine().trimmed().toInt() : 0;
+        };
+        const auto previous = QSslConfiguration::defaultConfiguration();
+        const auto cleanup = qScopeGuard([&] {
+            QSslConfiguration::setDefaultConfiguration(previous);
+            relay.kill();
+            relay.waitForFinished();
+        });
+        const auto port = start(0);
+        QVERIFY(port > 0);
+        const auto host = u"127.0.0.1"_s;
+        auto tls = previous;
+        const auto certificates = QSslCertificate::fromPath(dir.filePath(u"test.pem"_s));
+        QCOMPARE(certificates.size(), 1);
+        tls.addCaCertificate(certificates.first());
+        QSslConfiguration::setDefaultConfiguration(tls);
+        QVERIFY(a.sync()->start(host, port, tokenA, {bid}));
+        QTRY_VERIFY(a.sync()->connected());
+        QVERIFY(!a.enabled());
+        QVERIFY(!a.sync()->publishTabs(bid, {u"file:///tmp/private"_s}));
+        QVERIFY(!a.sync()->publishTabs(bid, {u"https://user:secret@example.org/"_s}));
+        QVERIFY(!a.sync()->publish(bid, u"tabs"_s, "[]"));
+        QVERIFY(!a.sync()->publish(bid, u"bookmarks"_s, QByteArray(512 * 1024 + 1, 'x')));
+        const QStringList tabs{u"https://example.org/"_s};
+        QVERIFY(a.sync()->publishTabs(bid, tabs, true));
+        QVERIFY(b->sync()->start(host, port, tokenB, {aid}));
+        QTRY_COMPARE(b->sync()->cachedTabs(aid), tabs);
+        QVERIFY(b->sync()->lastSynced(aid, u"tabs"_s).isValid());
+        QTRY_VERIFY(a.sync()->onlineDevices().contains(bid));
+        QVERIFY(b->sync()->publish(aid, u"bookmarks"_s, "sample"));
+        QTRY_COMPARE(a.sync()->cached(bid, u"bookmarks"_s), QByteArray("sample"));
+        QSignalSpy transitions(a.sync(), &SyncSession::stateChanged);
+        relay.kill();
+        QVERIFY(relay.waitForFinished());
+        QCOMPARE(start(port), port);
+        QTRY_VERIFY(transitions.size() >= 2 && a.sync()->onlineDevices().contains(bid));
+        QTRY_VERIFY(b->sync()->onlineDevices().contains(aid));
+        b.reset();
+        QTRY_VERIFY(a.sync()->onlineDevices().isEmpty());
+        StorageSession restored;
+        QCOMPARE(restored.sync()->cachedTabs(aid), tabs);
+        QVERIFY(restored.sync()->lastSynced(aid, u"tabs"_s).isValid());
+        QVERIFY(restored.revoke(aid));
+        QVERIFY(restored.sync()->cachedTabs(aid).isEmpty());
+        QVERIFY(restored.authorize(aid, u"A"_s));
+        QVERIFY(restored.sync()->cachedTabs(aid).isEmpty());
+    }
+
+#endif
 
     void persistence()
     {

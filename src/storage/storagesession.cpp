@@ -127,6 +127,7 @@ struct StorageSession::Private : QObject {
     QString directory;
     QString error;
     DeviceIdentity identity{this};
+    SyncSession *sync = nullptr;
     QVariantMap peers;
     QMap<QString, QVariantMap> discovered;
     QSet<Connection *> connections;
@@ -453,10 +454,18 @@ struct StorageSession::Private : QObject {
 StorageSession::StorageSession(QObject *parent) : QObject(parent), d(std::make_unique<Private>(this)) {}
 StorageSession::~StorageSession()
 {
+    delete d->sync;
     disconnect();
     d->shutdown();
 }
 QString StorageSession::startupError() const { return d->error; }
+
+SyncSession *StorageSession::sync() const
+{
+    if (!d->sync)
+        d->sync = new SyncSession(d->owner);
+    return d->sync;
+}
 
 DeviceIdentity *StorageSession::deviceIdentity() const { return &d->identity; }
 bool StorageSession::retryIdentity() { return d->identity.retryIdentity(); }
@@ -488,7 +497,10 @@ bool StorageSession::authorize(const QString &id, const QString &name)
 
 bool StorageSession::revoke(const QString &id)
 {
-    return d->peers.contains(id) && d->save(id, {});
+    if (!d->peers.contains(id) || !d->save(id, {}))
+        return false;
+    sync()->forget(id);
+    return true;
 }
 
 bool StorageSession::shareFolder(const QString &id, const QString &alias, const QUrl &folder, bool writable)

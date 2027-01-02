@@ -36,6 +36,7 @@ Q_SIGNALS:
 
 private:
     friend class StorageSession;
+    friend class SyncSession;
     friend class NearbyPresence;
     QString directory() const;
     QByteArray publicKey() const;
