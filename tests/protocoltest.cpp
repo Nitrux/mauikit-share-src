@@ -99,6 +99,9 @@ private slots:
             QVERIFY(!decode(type, bytes.chopped(1)));
         };
         roundTrip(Type::Offer, offer({item(1, u"a"_s, true), item(2, u"a/b"_s)}));
+        roundTrip(Type::Decision, {{u"accepted"_s, true}, {u"bytes_per_second"_s, 1024}});
+        QVERIFY(encode(Type::Decision, {{u"accepted"_s, true}, {u"bytes_per_second"_s, -1}}).isEmpty());
+        QVERIFY(encode(Type::Decision, {{u"accepted"_s, true}, {u"bytes_per_second"_s, u"fast"_s}}).isEmpty());
         roundTrip(Type::Decision, {{u"accepted"_s, true}, {u"offsets"_s, QCborMap{{1, 0}}}});
         const QCborMap result{{u"received"_s, 0}, {u"verified"_s, true}};
         roundTrip(Type::Done, {{u"files"_s, QCborMap{{1, result}}}});

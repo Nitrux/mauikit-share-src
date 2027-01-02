@@ -1,5 +1,6 @@
 #include <linuxproviders_p.h>
 #include <QtTest>
+#include <QTranslator>
 #include <QScopeGuard>
 
 using namespace MauiKit::Share;
@@ -37,6 +38,20 @@ private:
     const QUrl second = QUrl::fromLocalFile(u"/tmp/another #file.txt"_s);
 
 private slots:
+    void embeddedCatalogs()
+    {
+        for (const auto &locale : {"de", "en", "es", "fr", "it", "pt_BR", "zh_CN"}) {
+            QTranslator catalog;
+            QVERIFY2(catalog.load(u":/tolktolk/8938e62ed3154597/messages_%1.qm"_s.arg(QString::fromLatin1(locale))), locale);
+            QVERIFY2(!catalog.translate("ShareSheet", "Nearby devices").isEmpty(), locale);
+            QVERIFY2(!catalog.translate("DirectSendView", "Invitation ready").isEmpty(), locale);
+            QVERIFY2(!catalog.translate("DirectSendView", "Destination folder").isEmpty(), locale);
+            QVERIFY2(!catalog.translate("DirectSendView", "Direct sharing may be available. Connection unverified.").isEmpty(), locale);
+            const auto stats = catalog.translate("DirectSendView", "%1/s · %2 left");
+            QVERIFY2(stats.contains(u"%1") && stats.contains(u"%2"), locale);
+        }
+    }
+
     void filtering()
     {
         ShareRegistry registry;

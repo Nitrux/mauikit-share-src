@@ -188,6 +188,10 @@ static bool valid(Type type, const QCborMap &map)
         return validOffer(map);
     case Type::Decision: {
         const auto reason = map.value(u"reason"_s);
+        const auto rate = map.value(u"bytes_per_second"_s);
+        if (!rate.isUndefined() && (!rate.isInteger() || rate.toInteger() < 1024
+            || rate.toInteger() > std::numeric_limits<int>::max()))
+            return false;
         const auto offsets = map.value(u"offsets"_s);
         if (!map.value(u"accepted"_s).isBool() || (!reason.isUndefined() && !reason.isString())
             || (!offsets.isUndefined() && !offsets.isMap()))

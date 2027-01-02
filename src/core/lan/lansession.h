@@ -29,6 +29,7 @@ public:
 
 private:
     friend class SessionWorker;
+    bool dialReturn(const QString &invitation, QString &udpEndpoint);
     QTcpSocket *transferSocket() const;
     struct Private;
     std::unique_ptr<Private> d;

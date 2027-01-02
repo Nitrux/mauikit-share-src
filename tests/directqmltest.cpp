@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QElapsedTimer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QSignalSpy>
@@ -83,14 +84,23 @@ private slots:
     void importAndTransfer_data()
     {
         QTest::addColumn<int>("cancelSide");
-        QTest::newRow("complete") << 0;
-        QTest::newRow("cancel-sender") << 1;
-        QTest::newRow("cancel-recipient") << 2;
+        QTest::addColumn<int>("upload");
+        QTest::addColumn<int>("download");
+        QTest::newRow("complete") << 0 << 0 << 0;
+        QTest::newRow("upload-limited") << 0 << 200000 << 0;
+        QTest::newRow("download-limited") << 0 << 0 << 200000;
+        QTest::newRow("lower-upload") << 0 << 200000 << 500000;
+        QTest::newRow("lower-download") << 0 << 500000 << 200000;
+        QTest::newRow("cancel-sender") << 1 << 0 << 0;
+        QTest::newRow("cancel-recipient") << 2 << 0 << 0;
+        QTest::newRow("cancel-paced") << 2 << 1024 << 0;
     }
 
     void importAndTransfer()
     {
         QFETCH(int, cancelSide);
+        QFETCH(int, upload);
+        QFETCH(int, download);
         QQmlEngine engine;
         QQmlComponent senderComponent(&engine), receiverComponent(&engine);
         senderComponent.setData(R"(
@@ -101,6 +111,8 @@ private slots:
                 requireConfirmation: true
                 property bool cancelAtStart: false
                 property double initialTotal: -1
+                property bool sawRate: false
+                onCountersChanged: if (bytesPerSecond > 0) sawRate = true
                 onStateChanged: {
                     if (state === "sending") {
                         initialTotal = totalBytes
@@ -120,6 +132,8 @@ private slots:
                 property url destination
                 property bool cancelAtStart: false
                 property double initialTotal: -1
+                property bool sawRate: false
+                onCountersChanged: if (bytesPerSecond > 0) sawRate = true
                 onStateChanged: {
                     if (state === "receiving") {
                         initialTotal = totalBytes
@@ -134,6 +148,8 @@ private slots:
         QVERIFY2(receiverComponent.isReady(), qPrintable(receiverComponent.errorString()));
         std::unique_ptr<QObject> sender(senderComponent.create()), receiver(receiverComponent.create());
         QVERIFY(sender && receiver);
+        QVERIFY(sender->setProperty("bandwidthLimit", upload));
+        QVERIFY(receiver->setProperty("bandwidthLimit", download));
         QTemporaryDir src, dest;
         QVERIFY(src.isValid() && dest.isValid());
         QFile file(src.filePath(QStringLiteral("payload")));
@@ -172,6 +188,8 @@ private slots:
         QTRY_COMPARE(sender->property("state").toString(), QStringLiteral("confirm_send"));
         QTRY_COMPARE(receiver->property("state").toString(), QStringLiteral("awaiting_offer"));
         QCOMPARE(sender->property("bytesSent").toLongLong(), 0);
+        QElapsedTimer elapsed;
+        elapsed.start();
         QVERIFY(QMetaObject::invokeMethod(sender.get(), "confirmSend"));
         if (cancelSide) {
             QTRY_COMPARE_WITH_TIMEOUT(sender->property("state").toString(), QStringLiteral("cancelled"), 10000);
@@ -201,6 +219,14 @@ private slots:
         QVERIFY2(settled && received.count() == 1 && sent.count() == 1, qPrintable(details));
         QCOMPARE(sender->property("state").toString(), QStringLiteral("finished"));
         QCOMPARE(receiver->property("state").toString(), QStringLiteral("finished"));
+        if (upload || download) {
+            const auto limit = upload && download ? qMin(upload, download) : qMax(upload, download);
+            QVERIFY(elapsed.elapsed() >= bytes.size() * 1000 / limit);
+            QVERIFY(sender->property("sawRate").toBool());
+            QVERIFY(receiver->property("sawRate").toBool());
+            QCOMPARE(sender->property("bytesPerSecond").toLongLong(), 0);
+            QCOMPARE(receiver->property("bytesPerSecond").toLongLong(), 0);
+        }
         QCOMPARE(receiver->property("targetApp").toString(), QStringLiteral("test-app"));
         QCOMPARE(sender->property("bytesSent").toLongLong(), bytes.size());
         QCOMPARE(receiver->property("bytesReceived").toLongLong(), bytes.size());

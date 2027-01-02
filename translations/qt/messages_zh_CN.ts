@@ -294,10 +294,6 @@
         <translation>连接回复</translation>
     </message>
     <message>
-        <source>Includes your public IP. Share privately and keep this dialog open.</source>
-        <translation>包含你的公网 IP 地址。请私下分享并保持此对话框打开。</translation>
-    </message>
-    <message>
         <source>Paste the sender’s reply</source>
         <translation>粘贴发送方的回复</translation>
     </message>
@@ -320,6 +316,78 @@
     <message>
         <source>Connect to recipient</source>
         <translation>连接到接收方</translation>
+    </message>
+    <message>
+        <source>Device unavailable. Share the code instead.</source>
+        <translation>设备不可用。请分享配对码。</translation>
+    </message>
+    <message>
+        <source>Enter the sender’s code.</source>
+        <translation>输入发送方的配对码。</translation>
+    </message>
+    <message>
+        <source>Paired device</source>
+        <translation>已配对设备</translation>
+    </message>
+    <message>
+        <source>Send to %1</source>
+        <translation>发送给 %1</translation>
+    </message>
+    <message>
+        <source>If the connection fails, paste the recipient’s invitation.</source>
+        <translation>如果连接失败，请粘贴接收方的邀请。</translation>
+    </message>
+    <message>
+        <source>Send this reply privately. It includes your public IP.</source>
+        <translation>请私下发送此回复，其中包含你的公网 IP 地址。</translation>
+    </message>
+    <message>
+        <source>Preparing invitation…</source>
+        <translation>正在准备邀请…</translation>
+    </message>
+    <message>
+        <source>Try UDP</source>
+        <translation>尝试 UDP</translation>
+    </message>
+    <message>
+        <source>Ask the recipient to try UDP and send a new invitation.</source>
+        <translation>请让接收方尝试 UDP 并发送新邀请。</translation>
+    </message>
+    <message>
+        <source>Direct connection failed. Try another network.</source>
+        <translation>直接连接失败。请尝试其他网络。</translation>
+    </message>
+    <message>
+        <source>Send this invitation back privately. It includes your public IP.</source>
+        <translation>请私下发回此邀请，其中包含你的公网 IP 地址。</translation>
+    </message>
+    <message>
+        <source>%1/s · %2 left</source>
+        <translation>%1/秒 · 剩余 %2</translation>
+    </message>
+    <message>
+        <source>Wants to send you a file.</source>
+        <translation>想向你发送一个文件。</translation>
+    </message>
+    <message>
+        <source>Wants to share with you.</source>
+        <translation>想与你分享内容。</translation>
+    </message>
+    <message>
+        <source>Connected</source>
+        <translation>已连接</translation>
+    </message>
+    <message>
+        <source>Direct sharing may be available. Connection unverified.</source>
+        <translation>可能支持直连传输。连接尚未验证。</translation>
+    </message>
+    <message>
+        <source>Invitation ready</source>
+        <translation>邀请已准备好</translation>
+    </message>
+    <message>
+        <source>Other connection options</source>
+        <translation>其他连接选项</translation>
     </message>
 </context>
 <context>
@@ -391,6 +459,10 @@
         <translation>共享</translation>
     </message>
     <message>
+        <source>Share with LocalSend</source>
+        <translation>使用 LocalSend 分享</translation>
+    </message>
+    <message>
         <source>Email</source>
         <translation>电子邮件</translation>
     </message>
@@ -425,6 +497,42 @@
     <message>
         <source>No compatible sharing apps found.</source>
         <translation>未找到兼容的分享应用。</translation>
+    </message>
+    <message>
+        <source>Shared folders</source>
+        <translation>共享文件夹</translation>
+    </message>
+    <message>
+        <source>Receive with LocalSend</source>
+        <translation>使用 LocalSend 接收</translation>
+    </message>
+    <message>
+        <source>Send with LocalSend</source>
+        <translation>使用 LocalSend 发送</translation>
+    </message>
+    <message>
+        <source>%1 files</source>
+        <translation>%1 个文件</translation>
+    </message>
+    <message>
+        <source>Looking for LocalSend devices…</source>
+        <translation>正在查找 LocalSend 设备…</translation>
+    </message>
+    <message>
+        <source>LocalSend is unavailable. Close any other LocalSend session and try again.</source>
+        <translation>LocalSend 不可用。请关闭其他 LocalSend 会话后重试。</translation>
+    </message>
+    <message>
+        <source>The recipient accepted only some files.</source>
+        <translation>接收方只接受了部分文件。</translation>
+    </message>
+    <message>
+        <source>Recipient’s PIN</source>
+        <translation>接收方的 PIN 码</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>打开文件夹</translation>
     </message>
 </context>
 </TS>

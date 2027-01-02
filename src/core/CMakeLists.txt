@@ -1,5 +1,11 @@
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(identity_sources deviceidentity.h deviceidentity.cpp
+        nearbydiscovery.h nearbydiscovery.cpp nearbypresence_p.h)
+    install(FILES deviceidentity.h nearbydiscovery.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MauiKitShare)
+endif()
+
 share_module(ShareCore org.mauikit.share.direct
-    SOURCES qml/directsessions.cpp qml/directsessions.h
+    SOURCES ${identity_sources} qml/directsessions.cpp qml/directsessions.h
             lan/invitation.cpp lan/invitation_p.h lan/portmapping.cpp lan/portmapping_p.h
             lan/igd.cpp lan/igd_p.h
             lan/beacon.cpp lan/beacon.h lan/lansession.cpp lan/lansession.h

@@ -295,10 +295,6 @@
         <translation>Resposta de conexão</translation>
     </message>
     <message>
-        <source>Includes your public IP. Share privately and keep this dialog open.</source>
-        <translation>Inclui seu IP público. Compartilhe em privado e mantenha esta janela aberta.</translation>
-    </message>
-    <message>
         <source>Paste the sender’s reply</source>
         <translation>Cole a resposta do remetente</translation>
     </message>
@@ -321,6 +317,78 @@
     <message>
         <source>Connect to recipient</source>
         <translation>Conectar ao destinatário</translation>
+    </message>
+    <message>
+        <source>Device unavailable. Share the code instead.</source>
+        <translation>Dispositivo indisponível. Compartilhe o código.</translation>
+    </message>
+    <message>
+        <source>Enter the sender’s code.</source>
+        <translation>Digite o código do remetente.</translation>
+    </message>
+    <message>
+        <source>Paired device</source>
+        <translation>Dispositivo pareado</translation>
+    </message>
+    <message>
+        <source>Send to %1</source>
+        <translation>Enviar para %1</translation>
+    </message>
+    <message>
+        <source>If the connection fails, paste the recipient’s invitation.</source>
+        <translation>Se a conexão falhar, cole o convite do destinatário.</translation>
+    </message>
+    <message>
+        <source>Send this reply privately. It includes your public IP.</source>
+        <translation>Envie a resposta em particular. Ela inclui seu IP público.</translation>
+    </message>
+    <message>
+        <source>Preparing invitation…</source>
+        <translation>Preparando convite…</translation>
+    </message>
+    <message>
+        <source>Try UDP</source>
+        <translation>Tentar UDP</translation>
+    </message>
+    <message>
+        <source>Ask the recipient to try UDP and send a new invitation.</source>
+        <translation>Peça ao destinatário para tentar UDP e enviar outro convite.</translation>
+    </message>
+    <message>
+        <source>Direct connection failed. Try another network.</source>
+        <translation>A conexão direta falhou. Tente outra rede.</translation>
+    </message>
+    <message>
+        <source>Send this invitation back privately. It includes your public IP.</source>
+        <translation>Devolva o convite em particular. Ele inclui seu IP público.</translation>
+    </message>
+    <message>
+        <source>%1/s · %2 left</source>
+        <translation>%1/s · %2 restantes</translation>
+    </message>
+    <message>
+        <source>Wants to send you a file.</source>
+        <translation>Quer enviar um arquivo para você.</translation>
+    </message>
+    <message>
+        <source>Wants to share with you.</source>
+        <translation>Quer compartilhar conteúdo com você.</translation>
+    </message>
+    <message>
+        <source>Connected</source>
+        <translation>Conectado</translation>
+    </message>
+    <message>
+        <source>Direct sharing may be available. Connection unverified.</source>
+        <translation>O compartilhamento direto pode estar disponível. Conexão não verificada.</translation>
+    </message>
+    <message>
+        <source>Invitation ready</source>
+        <translation>Convite pronto</translation>
+    </message>
+    <message>
+        <source>Other connection options</source>
+        <translation>Outras opções de conexão</translation>
     </message>
 </context>
 <context>
@@ -394,6 +462,10 @@
         <translation>Compartilhar</translation>
     </message>
     <message>
+        <source>Share with LocalSend</source>
+        <translation>Compartilhar com LocalSend</translation>
+    </message>
+    <message>
         <source>Email</source>
         <translation>E-mail</translation>
     </message>
@@ -428,6 +500,42 @@
     <message>
         <source>No compatible sharing apps found.</source>
         <translation>Nenhum aplicativo compatível para compartilhar foi encontrado.</translation>
+    </message>
+    <message>
+        <source>Shared folders</source>
+        <translation>Pastas compartilhadas</translation>
+    </message>
+    <message>
+        <source>Receive with LocalSend</source>
+        <translation>Receber com LocalSend</translation>
+    </message>
+    <message>
+        <source>Send with LocalSend</source>
+        <translation>Enviar com LocalSend</translation>
+    </message>
+    <message>
+        <source>%1 files</source>
+        <translation>%1 arquivos</translation>
+    </message>
+    <message>
+        <source>Looking for LocalSend devices…</source>
+        <translation>Procurando dispositivos LocalSend…</translation>
+    </message>
+    <message>
+        <source>LocalSend is unavailable. Close any other LocalSend session and try again.</source>
+        <translation>LocalSend indisponível. Feche as outras sessões do LocalSend e tente novamente.</translation>
+    </message>
+    <message>
+        <source>The recipient accepted only some files.</source>
+        <translation>O destinatário aceitou apenas alguns arquivos.</translation>
+    </message>
+    <message>
+        <source>Recipient’s PIN</source>
+        <translation>PIN do destinatário</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>Abrir pasta</translation>
     </message>
 </context>
 </TS>

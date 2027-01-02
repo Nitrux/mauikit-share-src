@@ -118,14 +118,23 @@ struct InvitationKey {
 
 // Both peers enter the pairing code separately before opening a v2 link.
 // v2 carries salt || nonce || ciphertext with the scheme and version authenticated.
-QString Invitation::seal(const QString &prefix, const QString &code, const QStringList &candidates)
+QString Invitation::seal(const QString &prefix, const QString &code, const QStringList &candidates,
+                         const QString &udpEndpoint)
 {
     const auto normalized = normalizeCode(code, true);
     if (!normalized)
         return {};
-    const auto plain = canonicalInvitation(*normalized, candidates).toLatin1();
+    auto plain = canonicalInvitation(*normalized, candidates).toLatin1();
     if (plain.isEmpty() || sodium_init() < 0)
         return {};
+    // Keep the fallback inside the authenticated return invitation, separate from TCP candidates.
+    if (!udpEndpoint.isEmpty()) {
+        if (prefix != u"fling-return://" || candidate(udpEndpoint).protocol() != QAbstractSocket::IPv4Protocol)
+            return {};
+        plain.append('\n').append(udpEndpoint.toLatin1());
+        if (plain.size() > 512)
+            return {};
+    }
     const auto context = (prefix + u"v2/"_s).toLatin1();
     QByteArray packet(plain.size() + overhead, Qt::Uninitialized);
     auto *data = reinterpret_cast<unsigned char *>(packet.data());
@@ -138,6 +147,18 @@ QString Invitation::seal(const QString &prefix, const QString &code, const QStri
             nullptr, data + crypto_pwhash_SALTBYTES, key.bytes) != 0)
         return {};
     return QString::fromLatin1(context + packet.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+}
+
+QByteArray Invitation::sealedPacket(const QString &prefix, const QString &input)
+{
+    const auto context = prefix + u"v2/"_s;
+    if (!input.startsWith(context) || input.size() > context.size() + ((512 + overhead) * 4 + 2) / 3)
+        return {};
+    const auto payload = input.sliced(context.size()).toLatin1();
+    const auto packet = QByteArray::fromBase64(payload, QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
+    if (packet.size() <= overhead || packet.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals) != payload)
+        return {};
+    return packet;
 }
 
 std::optional<Invitation> Invitation::open(const QString &prefix, const QString &code, const QString &input)
@@ -153,12 +174,8 @@ std::optional<Invitation> Invitation::open(const QString &prefix, const QString 
             return {};
         return legacy;
     }
-    if (input.size() > context.size() + ((512 + overhead) * 4 + 2) / 3)
-        return {};
-    const auto payload = input.sliced(context.size()).toLatin1();
-    const auto packet = QByteArray::fromBase64(payload, QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
-    if (packet.size() <= overhead || packet.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals) != payload
-        || sodium_init() < 0)
+    const auto packet = sealedPacket(prefix, input);
+    if (packet.isEmpty() || sodium_init() < 0)
         return {};
     const auto *data = reinterpret_cast<const unsigned char *>(packet.constData());
     const auto aad = context.toLatin1();
@@ -170,9 +187,15 @@ std::optional<Invitation> Invitation::open(const QString &prefix, const QString 
             reinterpret_cast<const unsigned char *>(aad.constData()), aad.size(),
             data + crypto_pwhash_SALTBYTES, key.bytes) != 0)
         return {};
-    const auto result = parse(QString::fromLatin1(plain));
+    const auto separator = plain.indexOf('\n');
+    auto result = parse(QString::fromLatin1(plain.left(separator)));
     if (!result || result->code != *normalized)
         return {};
+    if (separator >= 0) {
+        result->udpEndpoint = QString::fromLatin1(plain.sliced(separator + 1));
+        if (prefix != u"fling-return://" || candidate(result->udpEndpoint).protocol() != QAbstractSocket::IPv4Protocol)
+            return {};
+    }
     return result;
 }
 }

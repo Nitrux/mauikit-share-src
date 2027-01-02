@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>MauiKit LocalSend</short>
+  <description>LocalSend discovery and HTTPS transfers on the local network.</description>
+  <port protocol="udp" port="53317"/>
+  <port protocol="tcp" port="53317"/>
+</service>

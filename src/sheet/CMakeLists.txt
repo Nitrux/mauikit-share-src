@@ -29,7 +29,7 @@ target_include_directories(Share PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/MauiKitShare>")
-target_link_libraries(Share PUBLIC Qt6::Qml KF6::CoreAddons PRIVATE MauiKit::ShareCore Qt6::Gui Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(Share PUBLIC Qt6::Qml KF6::CoreAddons PRIVATE MauiKit::ShareCore Qt6::Network Qt6::Gui Qt6::Quick Qt6::QuickControls2)
 install(FILES moduleinfo.h "${CMAKE_CURRENT_BINARY_DIR}/share_export.h"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MauiKit${PROJECT_VERSION_MAJOR}/Share)
 install(FILES share.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MauiKitShare)

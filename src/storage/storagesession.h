@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deviceidentity.h>
 #include <QObject>
 #include <QUrl>
 #include <QVariantMap>
@@ -11,6 +12,7 @@ class StorageSession : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
+    Q_PROPERTY(DeviceIdentity *deviceIdentity READ deviceIdentity CONSTANT)
     Q_PROPERTY(bool enabled READ enabled NOTIFY enabledChanged)
     Q_PROPERTY(QString deviceId READ deviceId NOTIFY deviceIdChanged)
     Q_PROPERTY(QString startupError READ startupError NOTIFY startupErrorChanged)
@@ -21,6 +23,7 @@ public:
     explicit StorageSession(QObject *parent = nullptr);
     ~StorageSession() override;
     bool enabled() const;
+    DeviceIdentity *deviceIdentity() const;
     QString deviceId() const;
     QString startupError() const;
     Q_INVOKABLE bool retryIdentity();

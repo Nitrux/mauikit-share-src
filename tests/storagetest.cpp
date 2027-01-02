@@ -50,12 +50,13 @@ private slots:
         QCoreApplication::setApplicationName(u"qml"_s);
         QQmlEngine engine;
         QQmlComponent component(&engine);
-        component.setData("import org.mauikit.share.storage\nStorageSession {}", QUrl());
+        component.setData("import org.mauikit.share.storage\nStorageSession { property string sharedId: deviceIdentity.deviceId }", QUrl());
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         std::unique_ptr<QObject> session(component.create());
         QVERIFY(session);
         QVERIFY(!session->property("enabled").toBool());
         QCOMPARE(session->property("deviceId").toString().size(), 64);
+        QCOMPARE(session->property("sharedId"), session->property("deviceId"));
     }
 
     void persistence()
@@ -76,6 +77,80 @@ private slots:
         QVERIFY(!restored.enabled());
         QVERIFY(restored.revoke(restored.devices().first().toMap().value(u"id"_s).toString()));
         QVERIFY(restored.devices().isEmpty());
+    }
+
+    void separatePermissions()
+    {
+        QCoreApplication::setApplicationName(u"paired-peer"_s);
+        const auto peer = DeviceIdentity().deviceId();
+        QCOMPARE(peer.size(), 64);
+        QCoreApplication::setApplicationName(u"paired-host"_s);
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto url = QUrl::fromLocalFile(folder.path());
+        QString original;
+        QVariantList grants;
+        {
+            StorageSession storage;
+            original = storage.deviceId();
+            QVERIFY(storage.authorize(peer, u"Storage peer"_s));
+            QVERIFY(storage.shareFolder(peer, u"Documents"_s, url, true));
+            grants = storage.devices();
+        }
+        {
+            DeviceIdentity identity;
+            QCOMPARE(identity.deviceId(), original);
+            QVERIFY(identity.flingDevices().isEmpty());
+            QSignalSpy changes(&identity, &DeviceIdentity::flingDevicesChanged);
+            QVERIFY(!identity.pairFling(original, u"Self"_s));
+            QVERIFY(!identity.pairFling(QString(64, u'0'), u"Invalid"_s));
+            QVERIFY(!identity.pairFling(peer, u" "_s));
+            QVERIFY(identity.pairFling(peer, u"Laptop"_s));
+            QVERIFY(!identity.pairFling(peer, u"Duplicate"_s));
+            QCOMPARE(changes.count(), 1);
+        }
+        {
+            StorageSession storage;
+            auto *identity = storage.deviceIdentity();
+            QCOMPARE(storage.devices(), grants);
+            QVERIFY(identity->isFlingPaired(peer));
+            QCOMPARE(identity->flingDevices().first().toMap().value(u"name"_s).toString(), u"Laptop"_s);
+            QVERIFY(identity->unpairFling(peer));
+            QCOMPARE(storage.devices(), grants);
+            QVERIFY(identity->pairFling(peer, u"Laptop"_s));
+            QVERIFY(storage.revoke(peer));
+            QVERIFY(identity->isFlingPaired(peer));
+            QVERIFY(!storage.shareFolder(peer, u"Documents"_s, url));
+            QVERIFY(!storage.enabled());
+        }
+        {
+            StorageSession storage;
+            QVERIFY(storage.devices().isEmpty());
+            QVERIFY(storage.deviceIdentity()->unpairFling(peer));
+        }
+        QVERIFY(DeviceIdentity().flingDevices().isEmpty());
+    }
+
+    void invalidPairingFile()
+    {
+        QCoreApplication::setApplicationName(u"invalid-pairings"_s);
+        const auto peer = u"09"_s + QString(62, u'0');
+        {
+            StorageSession storage;
+            QVERIFY(storage.authorize(peer, u"Storage peer"_s));
+            QVERIFY(storage.deviceIdentity()->pairFling(peer, u"Laptop"_s));
+        }
+        QFile file(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+                   + u"/mauikit-share-storage/fling.cbor"_s);
+        QVERIFY(!(file.permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("invalid"), 7);
+        file.close();
+        StorageSession storage;
+        QCOMPARE(storage.devices().size(), 1);
+        QVERIFY(storage.deviceIdentity()->flingDevices().isEmpty());
+        QVERIFY(!storage.deviceIdentity()->pairFling(peer, u"Laptop"_s));
+        QCOMPARE(file.size(), 7);
     }
 
     void privateFiles()
@@ -145,6 +220,7 @@ private slots:
         QCOMPARE(second.startupError(), u"busy"_s);
         QVERIFY(!second.retryIdentity());
         QVERIFY(second.deviceId().isEmpty());
+        QVERIFY(!second.deviceIdentity()->pairFling(u"09"_s + QString(62, u'0'), u"Peer"_s));
         QSignalSpy changed(&second, &StorageSession::deviceIdChanged);
         first.reset();
         QTRY_COMPARE_WITH_TIMEOUT(second.deviceId(), id, 5000);

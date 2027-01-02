@@ -51,6 +51,8 @@ class ShareRegistry : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QList<ShareProvider *> providers READ providers NOTIFY providersChanged)
+    Q_PROPERTY(bool canSendLocalFiles READ canSendLocalFiles NOTIFY requestChanged)
+    Q_PROPERTY(bool localSendAvailable READ localSendAvailable CONSTANT)
     Q_PROPERTY(bool queryingMail READ isQueryingMail NOTIFY queryingMailChanged)
     Q_PROPERTY(QVariantMap preview READ preview NOTIFY requestChanged)
     Q_PROPERTY(QVariantList destinations READ destinations NOTIFY destinationsChanged)
@@ -58,6 +60,11 @@ class ShareRegistry : public QObject
 public:
     explicit ShareRegistry(QObject *parent = nullptr);
     Q_INVOKABLE bool registerProvider(ShareProvider *provider);
+    bool canSendLocalFiles() const;
+    bool localSendAvailable() const;
+    Q_INVOKABLE void startLocalSend(bool receive);
+    Q_INVOKABLE void localSendCommand(const QVariantMap &command);
+    Q_INVOKABLE void stopLocalSend();
     bool isQueryingMail() const { return queryingMail; }
     QVariantMap preview() const;
     QVariantList destinations() const;
@@ -77,6 +84,7 @@ Q_SIGNALS:
     void destinationsChanged();
     void providersChanged();
     void applicationsChanged();
+    void localSendEvent(QVariantMap event);
     void directRequested(QVariantMap request);
     void completed();
     void failed(QString reason);
@@ -84,6 +92,7 @@ Q_SIGNALS:
 private:
     friend class OpenWithProvider;
     QList<ShareProvider *> registered;
+    class LocalSend *localSession = nullptr;
     ShareRequest current;
     QVariantMap mail;
     bool queryingMail = false;

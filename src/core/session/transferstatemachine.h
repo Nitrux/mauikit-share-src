@@ -16,6 +16,8 @@ public:
 
     TransferStateMachine(Role role, Endpoint transport, std::unique_ptr<AeadChannel> channel);
     ~TransferStateMachine();
+    // Payload bytes per second, set before offering or accepting. Zero is unlimited, minimum 1 KiB/s.
+    void setBandwidthLimit(int bytesPerSecond);
     bool offer(const QStringList &paths, const QString &targetApp = {});
     bool accept(const QString &destination);
     bool reject(const QString &reason = {});

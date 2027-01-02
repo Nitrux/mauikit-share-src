@@ -117,6 +117,7 @@ struct LanSession::Private {
     QTcpSocket *transferSocket = nullptr; // Owned by the transport after the handshake.
     Endpoint datagrams;
     bool reverse = false;
+    bool internetDial = false;
     std::unique_ptr<PakeSession> pake;
     std::unique_ptr<TransferStateMachine> transfer;
     QElapsedTimer timer;
@@ -369,6 +370,7 @@ bool LanSession::join(const QString &code, const QString &manualEndpoint)
             d->stop(State::Failed);
             return false;
         }
+        d->internetDial = true;
         d->alternatives = invite->endpoints;
     } else if (code.startsWith(u"fling://")) {
         const auto invite = Invitation::parse(code);
@@ -414,13 +416,21 @@ bool LanSession::listenReturn(const QString &code, quint16 port)
 
 bool LanSession::connectReturn(const QString &invitation)
 {
+    QString unused;
+    return dialReturn(invitation, unused);
+}
+
+bool LanSession::dialReturn(const QString &invitation, QString &udpEndpoint)
+{
     const auto prefix = u"fling-return://"_s;
     if (d->phase != State::Listening || d->role != Role::Sender || !invitation.startsWith(prefix))
         return false;
     const auto parsed = Invitation::open(prefix, d->pairing, invitation);
     if (!parsed)
         return false;
-    d->server.close();
+    // Keep the original listener until a return connection actually succeeds.
+    // begin() closes it before starting authentication.
+    udpEndpoint = parsed->udpEndpoint;
     d->alternatives = parsed->endpoints;
     d->nextCandidate();
     return d->phase == State::Connecting;
@@ -483,10 +493,19 @@ void LanSession::step()
     case State::Connecting:
         if (d->timer.elapsed() >= 5000 || d->peer->state() == QAbstractSocket::UnconnectedState) {
             if (d->alternatives.isEmpty()) {
+                if (d->role == Role::Sender && d->server.isListening()) {
+                    d->peer.reset();
+                    d->phase = State::Listening;
+                    d->timer.restart();
+                    d->next = 0;
+                    break;
+                }
                 if (d->peer->error() == QAbstractSocket::ConnectionRefusedError)
                     d->error = u"connection_refused"_s;
                 else if (d->timer.elapsed() >= 5000 || d->peer->error() == QAbstractSocket::SocketTimeoutError)
                     d->error = u"connection_timeout"_s;
+                else if (d->internetDial)
+                    d->error = u"connection_unreachable"_s;
             }
             d->nextCandidate();
         } else if (d->peer->state() == QAbstractSocket::ConnectedState)

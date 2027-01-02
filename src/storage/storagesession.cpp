@@ -5,7 +5,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include "../ports_p.h"
-#include <sys/file.h>
 #ifdef Q_OS_LINUX
 #include <sys/socket.h>
 #endif
@@ -14,7 +13,6 @@
 #include <QSaveFile>
 #include <QSet>
 #include <utility>
-#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -22,10 +20,6 @@
 #include <QtEndian>
 #include <sodium.h>
 #include <limits>
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace MauiKit::Share {
 using namespace Qt::StringLiterals;
@@ -51,69 +45,6 @@ bool bindDevice(qintptr socket, const QNetworkInterface &nic)
     return false;
 #endif
 }
-
-struct Identity {
-    unsigned char secret[crypto_box_SECRETKEYBYTES]{};
-    QByteArray pub;
-    ~Identity() { sodium_memzero(secret, sizeof secret); }
-
-    bool load(const QString &path)
-    {
-        const auto name = QFile::encodeName(path);
-        const int flags = O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
-        int fd = ::open(name.constData(), O_RDONLY | flags);
-        const bool creating = fd < 0 && errno == ENOENT;
-        if (creating)
-            fd = ::open(name.constData(), O_WRONLY | O_CREAT | O_EXCL | flags, 0600);
-        if (fd < 0)
-            return false;
-
-        struct stat info{};
-        bool ok = fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_uid == geteuid()
-            && info.st_nlink == 1 && !(info.st_mode & (S_IRWXG | S_IRWXO));
-        if (ok && creating) {
-            randombytes_buf(secret, sizeof secret);
-            ok = ::write(fd, secret, sizeof secret) == ssize_t(sizeof secret) && fsync(fd) == 0;
-        } else if (ok) {
-            ok = info.st_size == off_t(sizeof secret) && ::read(fd, secret, sizeof secret) == ssize_t(sizeof secret);
-        }
-        if (::close(fd) != 0 || !ok) {
-            sodium_memzero(secret, sizeof secret);
-            return false;
-        }
-        pub.resize(crypto_box_PUBLICKEYBYTES);
-        if (crypto_scalarmult_base(out(pub), secret) != 0) {
-            pub.clear();
-            return false;
-        }
-        return true;
-    }
-
-    QByteArray seal(const QString &id, const QByteArray &plain) const
-    {
-        const auto key = QByteArray::fromHex(id.toLatin1());
-        if (key.size() != crypto_box_PUBLICKEYBYTES)
-            return {};
-        QByteArray packet(Box + plain.size(), Qt::Uninitialized);
-        randombytes_buf(out(packet), crypto_box_NONCEBYTES);
-        if (crypto_box_easy(out(packet) + crypto_box_NONCEBYTES, in(plain), plain.size(),
-                            in(packet), in(key), secret) != 0)
-            return {};
-        return packet;
-    }
-
-    QByteArray open(const QString &id, const QByteArray &packet) const
-    {
-        const auto key = QByteArray::fromHex(id.toLatin1());
-        if (key.size() != crypto_box_PUBLICKEYBYTES || packet.size() <= Box)
-            return {};
-        QByteArray plain(packet.size() - Box, Qt::Uninitialized);
-        if (crypto_box_open_easy(out(plain), in(packet) + crypto_box_NONCEBYTES,
-                                 packet.size() - crypto_box_NONCEBYTES, in(packet), in(key), secret) != 0)
-            return {};
-        return plain;
-    }
-};
 
 struct Connection : QObject {
     QTcpSocket *socket;
@@ -150,11 +81,6 @@ struct Connection : QObject {
         qToBigEndian<quint32>(body.size(), wire.data());
         wire.append(body);
         return socket->write(wire) == wire.size();
-    }
-
-    bool hello(const Identity &identity)
-    {
-        return frame(identity.seal(id, (client ? "MSS1C" : "MSS1S") + identity.pub + pub));
     }
 
     bool derive(const QByteArray &peer)
@@ -199,10 +125,8 @@ struct Connection : QObject {
 struct StorageSession::Private : QObject {
     StorageSession *owner;
     QString directory;
-    QFile lock;
     QString error;
-    QTimer retry;
-    Identity identity;
+    DeviceIdentity identity{this};
     QVariantMap peers;
     QMap<QString, QVariantMap> discovered;
     QSet<Connection *> connections;
@@ -244,8 +168,12 @@ struct StorageSession::Private : QObject {
             if (!current())
                 owner->stop();
         });
-        retry.setInterval(2000);
-        connect(&retry, &QTimer::timeout, session, &StorageSession::retryIdentity);
+        connect(&identity, &DeviceIdentity::startupErrorChanged, this, [this] { report(identity.startupError()); });
+        connect(&identity, &DeviceIdentity::deviceIdChanged, this, [this] {
+            loadStorage();
+            Q_EMIT owner->deviceIdChanged();
+            Q_EMIT owner->devicesChanged();
+        });
         connect(&server, &QTcpServer::newConnection, this, [this] {
             while (auto *socket = server.nextPendingConnection()) {
                 if (socket->localAddress() != local || peers.isEmpty() || connections.size() >= 16 || !onLan(socket->peerAddress()))
@@ -256,7 +184,10 @@ struct StorageSession::Private : QObject {
         });
         connect(&timer, &QTimer::timeout, this, [this] { announce(); });
         connect(&udp, &QUdpSocket::readyRead, this, [this] { discover(); });
-        initialize();
+        if (identity.deviceId().isEmpty())
+            report(identity.startupError());
+        else
+            loadStorage();
     }
 
     bool report(const QString &reason)
@@ -270,54 +201,12 @@ struct StorageSession::Private : QObject {
         return reason.isEmpty();
     }
 
-    bool initialize()
+    void loadStorage()
     {
-        if (!identity.pub.isEmpty())
-            return true;
-        retry.stop();
-        if (sodium_init() < 0)
-            return report(u"crypto"_s);
-        const auto config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-        if (config.isEmpty())
-            return report(u"directory"_s);
-        directory = config + u"/mauikit-share-storage"_s;
-        if (!QDir().mkpath(directory) || QFileInfo(directory).isSymLink()
-            || !QFile::setPermissions(directory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
-            return report(u"directory"_s);
-        directory = QFileInfo(directory).canonicalFilePath();
-        if (directory.isEmpty())
-            return report(u"directory"_s);
-
-        // Linux releases the advisory lock on process exit. Never unlink a live lock
-        // or rely on a PID, hostname or timestamp left behind by a previous run.
-        const auto path = QFile::encodeName(directory + u"/session.lock"_s);
-        const int fd = ::open(path.constData(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
-        if (fd < 0)
-            return report(u"lock"_s);
-        if (!lock.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle)) {
-            ::close(fd);
-            return report(u"lock"_s);
-        }
-        struct stat info{};
-        if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() || info.st_nlink != 1) {
-            lock.close();
-            return report(u"lock"_s);
-        }
-        if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
-            const bool busy = errno == EWOULDBLOCK;
-            lock.close();
-            if (busy)
-                retry.start();
-            return report(busy ? u"busy"_s : u"lock"_s);
-        }
-        if (!identity.load(directory + u"/identity"_s)) {
-            lock.close();
-            return report(u"identity"_s);
-        }
+        directory = identity.directory();
         QFile file(directory + u"/devices.cbor"_s);
         if (file.open(QIODevice::ReadOnly))
             peers = QCborValue::fromCbor(file.readAll()).toMap().toVariantMap();
-        return report({});
     }
 
     ~Private() override { shutdown(); }
@@ -360,7 +249,7 @@ struct StorageSession::Private : QObject {
 
     bool save(const QString &id, const QVariantMap &peer)
     {
-        if (identity.pub.isEmpty())
+        if (identity.deviceId().isEmpty())
             return false;
         auto updated = peers;
         if (peer.isEmpty())
@@ -380,6 +269,11 @@ struct StorageSession::Private : QObject {
         return true;
     }
 
+    bool sendHello(Connection *c)
+    {
+        return c->frame(identity.seal(c->id, (c->client ? "MSS1C" : "MSS1S") + identity.publicKey() + c->pub));
+    }
+
     void attach(QTcpSocket *socket, const QString &id)
     {
         auto *c = new Connection(socket, id);
@@ -388,7 +282,7 @@ struct StorageSession::Private : QObject {
         connect(socket, &QTcpSocket::disconnected, c, [this, c] { drop(c, !c->ready); });
         connect(socket, &QTcpSocket::errorOccurred, c, [this, c] { drop(c, true); });
         connect(socket, &QTcpSocket::connected, c, [this, c] {
-            if (!c->hello(identity))
+            if (!sendHello(c))
                 drop(c, true);
         });
         connect(socket, &QTcpSocket::readyRead, c, [this, c] { consume(c); });
@@ -429,7 +323,7 @@ struct StorageSession::Private : QObject {
                     || hello.mid(5, crypto_box_PUBLICKEYBYTES).toHex() != it.key().toLatin1())
                     continue;
                 c->id = it.key();
-                return (c->client || c->hello(identity)) && c->derive(hello.last(crypto_kx_PUBLICKEYBYTES));
+                return (c->client || sendHello(c)) && c->derive(hello.last(crypto_kx_PUBLICKEYBYTES));
             }
             return false;
         }
@@ -513,7 +407,7 @@ struct StorageSession::Private : QObject {
         body.resize(15);
         qToBigEndian<qint64>(now, body.data() + 5);
         qToBigEndian<quint16>(server.serverPort(), body.data() + 13);
-        body.append(identity.pub);
+        body.append(identity.publicKey());
         if (!network.isValid() || !current())
             return;
         for (auto it = peers.cbegin(); it != peers.cend(); ++it) {
@@ -564,20 +458,12 @@ StorageSession::~StorageSession()
 }
 QString StorageSession::startupError() const { return d->error; }
 
-bool StorageSession::retryIdentity()
-{
-    if (!d->identity.pub.isEmpty())
-        return true;
-    if (!d->initialize())
-        return false;
-    Q_EMIT deviceIdChanged();
-    Q_EMIT devicesChanged();
-    return true;
-}
+DeviceIdentity *StorageSession::deviceIdentity() const { return &d->identity; }
+bool StorageSession::retryIdentity() { return d->identity.retryIdentity(); }
 
 bool StorageSession::enabled() const { return d->server.isListening(); }
 int StorageSession::port() const { return d->server.serverPort(); }
-QString StorageSession::deviceId() const { return QString::fromLatin1(d->identity.pub.toHex()); }
+QString StorageSession::deviceId() const { return d->identity.deviceId(); }
 
 QVariantList StorageSession::devices() const
 {
@@ -595,10 +481,7 @@ QVariantList StorageSession::devices() const
 
 bool StorageSession::authorize(const QString &id, const QString &name)
 {
-    if (deviceId().isEmpty() || id.size() != 64 || id == deviceId() || name.trimmed().isEmpty() || name.size() > 128
-        || d->peers.contains(id) || d->peers.size() >= 32
-        || QString::fromLatin1(QByteArray::fromHex(id.toLatin1()).toHex()) != id
-        || d->identity.seal(id, "MSS1").isEmpty())
+    if (d->peers.contains(id) || d->peers.size() >= 32 || !d->identity.validPeer(id, name))
         return false;
     return d->save(id, {{u"name"_s, name}, {u"folders"_s, QVariantMap{}}});
 }

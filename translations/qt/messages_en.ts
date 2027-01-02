@@ -295,10 +295,6 @@
         <translation>Connection reply</translation>
     </message>
     <message>
-        <source>Includes your public IP. Share privately and keep this dialog open.</source>
-        <translation>Includes your public IP. Share privately and keep this dialog open.</translation>
-    </message>
-    <message>
         <source>Paste the sender’s reply</source>
         <translation>Paste the sender’s reply</translation>
     </message>
@@ -321,6 +317,78 @@
     <message>
         <source>Connect to recipient</source>
         <translation>Connect to recipient</translation>
+    </message>
+    <message>
+        <source>Device unavailable. Share the code instead.</source>
+        <translation>Device unavailable. Share the code instead.</translation>
+    </message>
+    <message>
+        <source>Enter the sender’s code.</source>
+        <translation>Enter the sender’s code.</translation>
+    </message>
+    <message>
+        <source>Paired device</source>
+        <translation>Paired device</translation>
+    </message>
+    <message>
+        <source>Send to %1</source>
+        <translation>Send to %1</translation>
+    </message>
+    <message>
+        <source>If the connection fails, paste the recipient’s invitation.</source>
+        <translation>If the connection fails, paste the recipient’s invitation.</translation>
+    </message>
+    <message>
+        <source>Send this reply privately. It includes your public IP.</source>
+        <translation>Send this reply privately. It includes your public IP.</translation>
+    </message>
+    <message>
+        <source>Preparing invitation…</source>
+        <translation>Preparing invitation…</translation>
+    </message>
+    <message>
+        <source>Try UDP</source>
+        <translation>Try UDP</translation>
+    </message>
+    <message>
+        <source>Ask the recipient to try UDP and send a new invitation.</source>
+        <translation>Ask the recipient to try UDP and send a new invitation.</translation>
+    </message>
+    <message>
+        <source>Direct connection failed. Try another network.</source>
+        <translation>Direct connection failed. Try another network.</translation>
+    </message>
+    <message>
+        <source>Send this invitation back privately. It includes your public IP.</source>
+        <translation>Send this invitation back privately. It includes your public IP.</translation>
+    </message>
+    <message>
+        <source>%1/s · %2 left</source>
+        <translation>%1/s · %2 left</translation>
+    </message>
+    <message>
+        <source>Wants to send you a file.</source>
+        <translation>Wants to send you a file.</translation>
+    </message>
+    <message>
+        <source>Wants to share with you.</source>
+        <translation>Wants to share with you.</translation>
+    </message>
+    <message>
+        <source>Connected</source>
+        <translation>Connected</translation>
+    </message>
+    <message>
+        <source>Direct sharing may be available. Connection unverified.</source>
+        <translation>Direct sharing may be available. Connection unverified.</translation>
+    </message>
+    <message>
+        <source>Invitation ready</source>
+        <translation>Invitation ready</translation>
+    </message>
+    <message>
+        <source>Other connection options</source>
+        <translation>Other connection options</translation>
     </message>
 </context>
 <context>
@@ -394,6 +462,10 @@
         <translation>Share</translation>
     </message>
     <message>
+        <source>Share with LocalSend</source>
+        <translation>Share with LocalSend</translation>
+    </message>
+    <message>
         <source>Email</source>
         <translation>Email</translation>
     </message>
@@ -428,6 +500,42 @@
     <message>
         <source>No compatible sharing apps found.</source>
         <translation>No compatible sharing apps found.</translation>
+    </message>
+    <message>
+        <source>Shared folders</source>
+        <translation>Shared folders</translation>
+    </message>
+    <message>
+        <source>Receive with LocalSend</source>
+        <translation>Receive with LocalSend</translation>
+    </message>
+    <message>
+        <source>Send with LocalSend</source>
+        <translation>Send with LocalSend</translation>
+    </message>
+    <message>
+        <source>%1 files</source>
+        <translation>%1 files</translation>
+    </message>
+    <message>
+        <source>Looking for LocalSend devices…</source>
+        <translation>Looking for LocalSend devices…</translation>
+    </message>
+    <message>
+        <source>LocalSend is unavailable. Close any other LocalSend session and try again.</source>
+        <translation>LocalSend is unavailable. Close any other LocalSend session and try again.</translation>
+    </message>
+    <message>
+        <source>The recipient accepted only some files.</source>
+        <translation>The recipient accepted only some files.</translation>
+    </message>
+    <message>
+        <source>Recipient’s PIN</source>
+        <translation>Recipient’s PIN</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>Open folder</translation>
     </message>
 </context>
 </TS>

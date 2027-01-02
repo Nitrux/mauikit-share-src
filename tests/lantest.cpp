@@ -1,4 +1,8 @@
 #include <lan/beacon.h>
+#include <qml/directsessions.h>
+#include <QNetworkProxy>
+#include <QNetworkProxyFactory>
+#include <QScopeGuard>
 #include <lan/invitation_p.h>
 #include <lan/portmapping_p.h>
 #include <QNetworkDatagram>
@@ -9,6 +13,7 @@
 #include <transport/udp_p.h>
 #include <QDir>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUdpSocket>
@@ -77,6 +82,92 @@ private slots:
         QVERIFY(receiver.join(code, endpoint));
         QVERIFY(until([&] { receiver.step(); return receiver.state() == Phase::Failed; }));
         QCOMPARE(receiver.error(), u"connection_refused"_s);
+    }
+
+    void internetGuards()
+    {
+        const auto link = Invitation::seal(u"fling://"_s, code, {u"8.8.8.8:42310"_s});
+        QVERIFY(!link.isEmpty());
+        for (const bool local : {false, true}) {
+            ReceiveSession receiver;
+            QSignalSpy listeners(&receiver, &DirectSession::internetListener);
+            QVERIFY(receiver.setProperty("localOnly", local));
+            QVERIFY(receiver.setProperty("manualPeerAddress", link));
+            QVERIFY(receiver.setProperty("code", local ? code : u"1235-copper-lantern"_s));
+            receiver.startInternet();
+            QTRY_COMPARE(receiver.error(), u"invalid_lan_request"_s);
+            QCOMPARE(listeners.count(), 0);
+        }
+    }
+
+    void internetFallback()
+    {
+        // Reject outgoing TCP inside a loopback proxy. Occupy the reverse
+        // port so that reaching the fallback never requests router access.
+        QTcpServer proxy, occupied;
+        QVERIFY(proxy.listen(QHostAddress::LocalHost));
+        QVERIFY(occupied.listen(QHostAddress::Any));
+        LanSession sender(freePort());
+        QVERIFY(sender.listen(code));
+        QVERIFY(listening(sender));
+        const auto port = sender.port();
+        const auto original = QNetworkProxy::applicationProxy();
+        const auto restore = qScopeGuard([&] { QNetworkProxy::setApplicationProxy(original); });
+        class LoopbackProxy : public QNetworkProxyFactory
+        {
+        public:
+            explicit LoopbackProxy(quint16 port) : port(port) {}
+            QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery &query) override
+            {
+                if (query.queryType() == QNetworkProxyQuery::TcpSocket)
+                    return {QNetworkProxy(QNetworkProxy::Socks5Proxy, u"127.0.0.1"_s, port)};
+                return {QNetworkProxy(QNetworkProxy::NoProxy)};
+            }
+            quint16 port;
+        };
+        QNetworkProxyFactory::setApplicationProxyFactory(new LoopbackProxy(proxy.serverPort()));
+        int attempts = 0;
+        connect(&proxy, &QTcpServer::newConnection, &proxy, [&] {
+            while (auto *socket = proxy.nextPendingConnection()) {
+                ++attempts;
+                socket->abort();
+                socket->deleteLater();
+            }
+        });
+        const QStringList addresses{u"8.8.8.8:42310"_s};
+        QVERIFY(sender.connectReturn(Invitation::seal(u"fling-return://"_s, code, addresses)));
+        QVERIFY(listening(sender));
+        QVERIFY(attempts > 0);
+        QCOMPARE(sender.code(), code);
+        QCOMPARE(sender.port(), port);
+
+        ReceiveSession receiver;
+        QVERIFY(receiver.setProperty("lanPort", int(occupied.serverPort())));
+        QVERIFY(receiver.setProperty("code", code));
+        QVERIFY(receiver.setProperty("manualPeerAddress", Invitation::seal(u"fling://"_s, code, addresses)));
+        receiver.startInternet();
+        QTRY_COMPARE(receiver.error(), u"listen_failed"_s);
+        QVERIFY(attempts >= 2);
+
+        // A combined invitation should start discovery only after reverse TCP fails.
+        QUdpSocket stun;
+        QVERIFY(stun.bind(QHostAddress(QHostAddress::LocalHost), 0));
+        QTemporaryFile file;
+        QVERIFY(file.open());
+        SendSession session;
+        QVERIFY(session.setProperty("files", QVariant::fromValue(QList<QUrl>{QUrl::fromLocalFile(file.fileName())})));
+        QVERIFY(session.setProperty("stunServers", QStringList{u"127.0.0.1:%1"_s.arg(stun.localPort())}));
+        QVERIFY(session.setProperty("pairingTimeout", 60));
+        QSignalSpy unreachable(&session, &DirectSession::returnUnreachable);
+        session.start();
+        QTRY_VERIFY(!session.code().isEmpty());
+        const auto previousAttempts = attempts;
+        QVERIFY(!stun.hasPendingDatagrams());
+        session.connectReturn(Invitation::seal(u"fling-return://"_s, session.code(), addresses, u"1.1.1.1:42311"_s));
+        QTRY_VERIFY(stun.hasPendingDatagrams());
+        QVERIFY(attempts > previousAttempts);
+        QCOMPARE(unreachable.count(), 0);
+        session.cancel();
     }
 
     void gatewayProbe_data()
@@ -296,6 +387,18 @@ private slots:
             QCOMPARE(parsed->endpoints, endpoints);
             QCOMPARE(parsed->code, code);
         }
+
+        const auto reverse = u"fling-return://"_s;
+        const auto fallback = u"1.1.1.1:42311"_s;
+        const auto combined = Invitation::seal(reverse, code, endpoints, fallback);
+        QVERIFY(!combined.contains(fallback));
+        const auto decoded = Invitation::open(reverse, code, combined);
+        QVERIFY(decoded);
+        QCOMPARE(decoded->endpoints, endpoints);
+        QCOMPARE(decoded->udpEndpoint, fallback);
+        QVERIFY(Invitation::seal(udp, code, endpoints, fallback).isEmpty());
+        QVERIFY(Invitation::seal(reverse, code, endpoints, u"192.168.0.1:80"_s).isEmpty());
+        QVERIFY(Invitation::seal(reverse, code, endpoints, u"8.8.8.8:0"_s).isEmpty());
 
         const auto direct = Invitation::seal(u"fling://"_s, code, endpoints);
         QVERIFY(!Invitation::parse(direct));

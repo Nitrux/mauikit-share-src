@@ -51,6 +51,46 @@ class TransferTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void concurrentLimits_data()
+    {
+        QTest::addColumn<bool>("upload");
+        QTest::newRow("upload") << true;
+        QTest::newRow("download") << false;
+    }
+
+    void concurrentLimits()
+    {
+        QFETCH(bool, upload);
+        QTemporaryDir src, first, second;
+        QVERIFY(src.isValid() && first.isValid() && second.isValid());
+        const auto path = src.filePath(u"payload"_s);
+        constexpr int rate = 100000;
+        QVERIFY(save(path, QByteArray(rate / 2, 'x')));
+        Pair a, b;
+        Machine s1(Role::Sender, std::move(a.endpoints.first), std::move(a.a));
+        Machine r1(Role::Receiver, std::move(a.endpoints.second), std::move(a.b));
+        Machine s2(Role::Sender, std::move(b.endpoints.first), std::move(b.a));
+        Machine r2(Role::Receiver, std::move(b.endpoints.second), std::move(b.b));
+        (upload ? s1 : r1).setBandwidthLimit(rate);
+        (upload ? s2 : r2).setBandwidthLimit(rate);
+        QVERIFY(s1.offer({path}, {}) && s2.offer({path}, {}));
+        QVERIFY(r1.step() && r2.step());
+        QElapsedTimer clock;
+        clock.start();
+        QVERIFY(r1.accept(first.path()) && r2.accept(second.path()));
+        while (clock.elapsed() < 5000 && (s1.state() != State::Finished || s2.state() != State::Finished)) {
+            s1.step();
+            r1.step();
+            s2.step();
+            r2.step();
+            QTest::qSleep(2);
+        }
+        QCOMPARE(s1.state(), State::Finished);
+        QCOMPARE(s2.state(), State::Finished);
+        // Allow one frame of receive-side read-ahead and timer rounding.
+        QVERIFY(clock.elapsed() >= 850);
+    }
+
     void transfer()
     {
         QTemporaryDir src, dest;

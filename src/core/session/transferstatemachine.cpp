@@ -4,11 +4,13 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QMap>
 #include <QStorageInfo>
 #include <QTemporaryDir>
 #include <QUuid>
+#include <atomic>
 #include <limits>
 #ifdef Q_OS_LINUX
 #include <fcntl.h>
@@ -20,6 +22,8 @@
 namespace MauiKit::Share {
 using namespace Qt::StringLiterals;
 namespace {
+std::atomic_int uploads{0}, downloads{0};
+
 bool publish(const QString &from, const QString &to)
 {
 #ifdef Q_OS_LINUX
@@ -51,6 +55,34 @@ struct TransferStateMachine::Private {
     qint64 bytes = 0, total = 0;
     QMap<quint32, Entry>::iterator current;
     QFile source;
+    int rate = 0, peerLimit = 0;
+    std::atomic_int *active = nullptr;
+    QElapsedTimer pacing;
+    qint64 creditedAt = 0;
+    qint64 credit = 0; // Thousandths of a byte, shared across all files.
+
+    void startPacing(std::atomic_int &direction)
+    {
+        if (rate && total) {
+            active = &direction;
+            ++*active;
+        }
+        if (active || peerLimit)
+            pacing.start();
+    }
+
+    int refill()
+    {
+        // Only local limits are shared. Each peer's requested ceiling is independent.
+        int share = active ? qMax(1, rate / active->load()) : peerLimit;
+        if (peerLimit)
+            share = qMin(share, peerLimit);
+        const auto now = pacing.elapsed();
+        const auto elapsed = qMin<qint64>(now - creditedAt, 100);
+        creditedAt = now;
+        credit = qMin<qint64>(qint64(share) * 100, credit + elapsed * share);
+        return share;
+    }
 
     bool send(const QByteArray &message)
     {
@@ -60,6 +92,10 @@ struct TransferStateMachine::Private {
 
     void stop(State result)
     {
+        if (active) {
+            --*active;
+            active = nullptr;
+        }
         source.close();
         staging.reset();
         channel.reset();
@@ -148,6 +184,8 @@ struct TransferStateMachine::Private {
             return false;
         it->offset += chunk->data.size();
         bytes += chunk->data.size();
+        if (active)
+            credit -= chunk->data.size() * 1000;
         return true;
     }
 
@@ -203,7 +241,14 @@ struct TransferStateMachine::Private {
                 || source.size() != current->size)
                 return fail();
         }
-        const auto length = qMin<qint64>(MaxChunk, current->size - current->offset);
+        auto length = qMin<qint64>(MaxChunk, current->size - current->offset);
+        if (active || peerLimit) {
+            const int share = refill();
+            if (credit < qMin<qint64>(length * 1000, qMax<qint64>(1000, qint64(share) * 10)))
+                return false;
+            length = qMin(length, credit / 1000);
+            credit -= length * 1000;
+        }
         const auto data = source.read(length);
         if (data.size() != length || !send(encodeChunk({current.key(), quint64(current->offset), data})))
             return fail();
@@ -243,6 +288,8 @@ struct TransferStateMachine::Private {
             for (auto it = offsets.begin(); it != offsets.end(); ++it)
                 if (!files.contains(quint32(it.key().toInteger())) || it.value().toInteger() != 0)
                     return fail();
+            peerLimit = int(map->value(u"bytes_per_second"_s).toInteger());
+            startPacing(uploads);
             current = files.begin();
             phase = total ? State::Sending : State::AwaitDone;
             return true;
@@ -348,13 +395,23 @@ bool TransferStateMachine::offer(const QStringList &paths, const QString &target
     return true;
 }
 
+void TransferStateMachine::setBandwidthLimit(int bytesPerSecond)
+{
+    if (d->phase == State::Idle || d->phase == State::AwaitOffer || d->phase == State::Offered)
+        d->rate = bytesPerSecond > 0 ? qMax(1024, bytesPerSecond) : 0;
+}
+
 bool TransferStateMachine::accept(const QString &destination)
 {
     if (d->phase != State::Offered)
         return false;
+    QCborMap decision{{u"accepted"_s, true}};
+    if (d->rate)
+        decision.insert(u"bytes_per_second"_s, d->rate);
     if (!d->transport->readFrame().isEmpty() || !d->prepare(destination)
-        || !d->send(encode(Type::Decision, {{u"accepted"_s, true}})))
+        || !d->send(encode(Type::Decision, decision)))
         return d->fail();
+    d->startPacing(downloads);
     d->phase = State::Receiving;
     return true;
 }
@@ -387,6 +444,12 @@ bool TransferStateMachine::step()
 {
     if (!d->channel)
         return false;
+    // Apply backpressure between frames as concurrent downloads join or leave.
+    if (d->phase == State::Receiving && d->active && d->bytes < d->total) {
+        d->refill();
+        if (d->credit < 0)
+            return false;
+    }
     const auto wire = d->transport->readFrame();
     if (!wire.isEmpty())
         return d->incoming(d->channel->decrypt(wire));

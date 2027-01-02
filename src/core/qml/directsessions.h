@@ -15,6 +15,8 @@ class DirectSession : public QObject
     QML_ANONYMOUS
     Q_PROPERTY(bool localOnly MEMBER localOnly NOTIFY localOnlyChanged)
     Q_PROPERTY(QStringList stunServers MEMBER stunServers NOTIFY stunServersChanged)
+    Q_PROPERTY(int bandwidthLimit MEMBER bandwidthLimit NOTIFY bandwidthLimitChanged)
+    Q_PROPERTY(qint64 bytesPerSecond READ bytesPerSecond NOTIFY countersChanged)
     Q_PROPERTY(int lanPort MEMBER lanPort NOTIFY lanPortChanged)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(qint64 totalBytes READ totalBytes NOTIFY countersChanged)
@@ -24,6 +26,7 @@ class DirectSession : public QObject
 public:
     ~DirectSession() override;
     QString state() const { return status; }
+    qint64 bytesPerSecond() const { return speed; }
     qint64 totalBytes() const { return total; }
     bool isLocalMode() const { return local; }
     QString error() const { return failure; }
@@ -33,8 +36,11 @@ public:
 Q_SIGNALS:
     void internetListener(int port, QString protocol, QString family, int seconds);
     void returnReady(QString invitation);
+    void replyExpected(bool expected);
     void returnFailed();
+    void returnUnreachable();
     void localOnlyChanged();
+    void bandwidthLimitChanged();
     void lanPortChanged();
     void stunServersChanged();
     void stateChanged();
@@ -57,6 +63,8 @@ protected:
 
 private:
     bool local = true;
+    int bandwidthLimit = 0;
+    qint64 speed = 0;
     int lanPort = 0;
     QString status = QStringLiteral("idle"), failure;
     QThread *threadHandle = nullptr;
@@ -127,6 +135,9 @@ public:
     QString targetApp() const { return offer.value(QStringLiteral("target_app")).toString(); }
     qint64 bytesReceived() const { return bytes; }
     Q_INVOKABLE void start();
+    // Explicit opt-in: a failed direct dial may open a temporary reverse listener.
+    Q_INVOKABLE void startInternet();
+    Q_INVOKABLE void tryUdpReturn();
     Q_INVOKABLE void startReturn(const QString &stunServer = {});
     Q_INVOKABLE void accept(QUrl destUrl);
     Q_INVOKABLE void reject(QString reason = {});
@@ -141,7 +152,7 @@ Q_SIGNALS:
     void finished(QStringList paths, QString targetApp);
 
 private:
-    void launchReceiver(bool reverse, const QString &server);
+    void launchReceiver(bool reverse, const QString &server, bool automatic = false);
     QString code, manualPeerAddress;
     QVariantMap offer;
     QStringList paths;

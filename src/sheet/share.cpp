@@ -7,6 +7,9 @@
 #include <QGuiApplication>
 #include <QMimeDatabase>
 #include <QFileInfo>
+#ifdef MAUIKIT_LOCALSEND
+#include "../localsend/localsend_p.h"
+#endif
 #include <QTimer>
 #include <QProcess>
 #include <QStandardPaths>
@@ -313,6 +316,66 @@ void ShareRegistry::setRequest(const ShareRequest &request)
     commands.clear();
     Q_EMIT applicationsChanged();
     Q_EMIT providersChanged();
+}
+
+bool ShareRegistry::canSendLocalFiles() const
+{
+    return localFiles(current);
+}
+
+bool ShareRegistry::localSendAvailable() const
+{
+#ifdef MAUIKIT_LOCALSEND
+    return true;
+#else
+    return false;
+#endif
+}
+
+void ShareRegistry::startLocalSend(bool receive)
+{
+    stopLocalSend();
+    if (!localSendAvailable() || (!receive && !canSendLocalFiles())) {
+        Q_EMIT localSendEvent({{u"state"_s, u"failed"_s}});
+        return;
+    }
+#ifdef MAUIKIT_LOCALSEND
+    QStringList paths;
+    if (!receive) {
+        for (const auto &url : std::as_const(current.files))
+            paths.append(url.toLocalFile());
+    }
+    auto *session = new LocalSend(this);
+    localSession = session;
+    connect(session, &LocalSend::updated, this, [this, session](const QVariantMap &event) {
+        if (localSession == session)
+            Q_EMIT localSendEvent(event);
+    });
+    connect(session, &LocalSend::finished, this, [this, session] {
+        if (localSession == session)
+            localSession = nullptr;
+        session->deleteLater();
+    });
+    session->start(paths);
+#endif
+}
+
+void ShareRegistry::localSendCommand(const QVariantMap &command)
+{
+#ifdef MAUIKIT_LOCALSEND
+    if (localSession)
+        localSession->command(command);
+#else
+    Q_UNUSED(command)
+#endif
+}
+
+void ShareRegistry::stopLocalSend()
+{
+#ifdef MAUIKIT_LOCALSEND
+    if (auto *session = std::exchange(localSession, nullptr))
+        session->cancel();
+#endif
 }
 
 void ShareRegistry::shareFiles(const QList<QUrl> &urls, const QString &targetApp)
