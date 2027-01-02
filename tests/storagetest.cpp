@@ -131,6 +131,42 @@ private slots:
         QVERIFY(DeviceIdentity().flingDevices().isEmpty());
     }
 
+    void pairingFileProtection_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for (auto mode : {"permissions", "symlink", "oversized"})
+            QTest::newRow(mode) << QString::fromLatin1(mode);
+    }
+
+    void pairingFileProtection()
+    {
+        QFETCH(QString, mode);
+        QCoreApplication::setApplicationName(u"pairing-file-"_s + mode);
+        const auto peer = u"09"_s + QString(62, u'0');
+        QVERIFY(DeviceIdentity().pairFling(peer, u"Laptop"_s));
+        const auto path = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+            + u"/mauikit-share-storage/fling.cbor"_s;
+        QFile file(path);
+        if (mode == u"permissions"_s) {
+            QVERIFY(file.setPermissions(file.permissions() | QFile::ReadGroup));
+        } else if (mode == u"symlink"_s) {
+            QVERIFY(file.rename(path + u".original"_s));
+            QVERIFY(file.link(path));
+        } else {
+            QVERIFY(file.resize(16 * 1024 + 1));
+        }
+        QFile stored(path);
+        QVERIFY(stored.open(QIODevice::ReadOnly));
+        const auto before = stored.readAll();
+        stored.close();
+        DeviceIdentity identity;
+        QVERIFY(!identity.deviceId().isEmpty());
+        QVERIFY(identity.flingDevices().isEmpty());
+        QVERIFY(!identity.pairFling(peer, u"Replacement"_s));
+        QVERIFY(stored.open(QIODevice::ReadOnly));
+        QCOMPARE(stored.readAll(), before);
+    }
+
     void invalidPairingFile()
     {
         QCoreApplication::setApplicationName(u"invalid-pairings"_s);

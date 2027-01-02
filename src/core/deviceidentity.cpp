@@ -89,6 +89,24 @@ struct DeviceIdentity::Private {
         return plain;
     }
 
+    bool openPairings(QFile &file)
+    {
+        const auto path = QFile::encodeName(directory + u"/fling.cbor"_s);
+        const int fd = ::open(path.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) {
+            readable = errno == ENOENT;
+            return false;
+        }
+        struct stat info{};
+        if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid()
+            || info.st_nlink != 1 || (info.st_mode & (S_IRWXG | S_IRWXO))
+            || !file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+            ::close(fd);
+            return false;
+        }
+        return true;
+    }
+
     QString initialize()
     {
         if (!pub.isEmpty())
@@ -134,11 +152,17 @@ struct DeviceIdentity::Private {
             return u"identity"_s;
         }
         // Keep the original profile and lock. Storage grants stay in devices.cbor.
-        QFile file(directory + u"/fling.cbor"_s);
-        readable = !file.exists();
-        if (file.open(QIODevice::ReadOnly)) {
+        QFile file;
+        if (openPairings(file)) {
+            // 32 entries with 64 ASCII id bytes and up to 128 UTF-16 units per name, plus CBOR framing.
+            constexpr qint64 maxBytes = 16 * 1024;
+            const auto bytes = file.read(maxBytes + 1);
+            if (bytes.size() > maxBytes || file.error() != QFileDevice::NoError) {
+                qWarning() << "MauiKit Share: could not load Fling pairings";
+                return {};
+            }
             QCborParserError parseError{};
-            const auto data = QCborValue::fromCbor(file.readAll(), &parseError);
+            const auto data = QCborValue::fromCbor(bytes, &parseError);
             if (parseError.error == QCborError::NoError && data.isMap() && data.toMap().size() <= 32) {
                 const auto map = data.toMap();
                 readable = true;
